@@ -223,6 +223,8 @@ def search_parts(
         item["eta_minutes"] = eta
         item["is_open_now"] = bool(item["night_open"]) if night_shift else True
         item["is_substitute"] = bool(query.strip() and conf < 95 and conf >= 75)
+        today_prefix = datetime.now().strftime("%Y-%m-%d")
+        item["freshness_label"] = "Confirmed Today" if str(item.get("updated_at", "")).startswith(today_prefix) else "Confirm Stock First"
         matches.append(item)
 
     matches.sort(key=lambda x: (not x["is_open_now"], -x["match_confidence"], x["eta_minutes"], x["distance_km"]))
@@ -320,10 +322,13 @@ def create_request(
 
 def advance_request_status(req_id: int, next_status: str, db_path: Optional[str] = None) -> None:
     conn = get_conn(db_path)
-    if next_status == "Cancelled":
-        row = conn.execute("SELECT part_id, status, quantity FROM requests WHERE id = ?", (req_id,)).fetchone()
-        if row and row["part_id"] and row["status"] != "Cancelled":
-            conn.execute("UPDATE parts SET quantity = quantity + ? WHERE id = ?", (max(1, row["quantity"] or 1), row["part_id"]))
+    row = conn.execute("SELECT part_id, supplier_id, status, quantity FROM requests WHERE id = ?", (req_id,)).fetchone()
+    if next_status == "Cancelled" and row and row["part_id"] and row["status"] != "Cancelled":
+        conn.execute("UPDATE parts SET quantity = quantity + ? WHERE id = ?", (max(1, row["quantity"] or 1), row["part_id"]))
+    if next_status == "Packing Now" and row and row["part_id"]:
+        conn.execute("UPDATE parts SET updated_at = ? WHERE id = ?", (datetime.now().strftime("%Y-%m-%d %H:%M"), row["part_id"]))
+    if next_status == "Delivered" and row and row["supplier_id"] and row["status"] != "Delivered":
+        conn.execute("UPDATE suppliers SET trust_deliveries = trust_deliveries + 1 WHERE id = ?", (row["supplier_id"],))
     conn.execute("UPDATE requests SET status = ? WHERE id = ?", (next_status, req_id))
     conn.commit()
     conn.close()

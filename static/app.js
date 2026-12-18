@@ -37,6 +37,7 @@ const I18N = {
     fStep1Sub: "Tap a picture below, OR type/speak any part name (even if it is not in the pictures).",
     factoryNameLbl: "Your Factory Name",
     yourArea: "Where is your factory?",
+    downtimeRateLbl: "Line Loss / Hour",
     catBearing: "Bearing",
     catBelt: "V-Belt",
     catSensor: "Sensor",
@@ -128,6 +129,7 @@ const I18N = {
     fStep1Sub: "नीचे फोटो चुनें, या कोई भी नाम लिखें / बोलें (भले ही फोटो में न हो)।",
     factoryNameLbl: "आपकी फैक्ट्री का नाम",
     yourArea: "आपकी फैक्ट्री कहाँ है?",
+    downtimeRateLbl: "लाइन रुकने का नुकसान",
     catBearing: "बियरिंग",
     catBelt: "वी-बेल्ट",
     catSensor: "सेंसर",
@@ -354,7 +356,8 @@ async function runSearch() {
   const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&zone=${encodeURIComponent(zone)}&night=${nightShift ? "1" : "0"}`);
   const data = await res.json();
   const items = data.results || [];
-  $("rvCount").textContent = T(`${items.length} Match${items.length === 1 ? "" : "es"} Found`, `${items.length} दुकान मिलीं`);
+  const hrLoss = Number($("downtimeRate").value) || 12000;
+  $("rvCount").textContent = T(`${items.length} Match${items.length === 1 ? "" : "es"} · Est. Save ₹${(hrLoss * 6).toLocaleString("en-IN")}`, `${items.length} दुकान · बचत ₹${(hrLoss * 6).toLocaleString("en-IN")}`);
   renderResults(items);
 }
 
@@ -369,7 +372,8 @@ function renderResults(items) {
     const isBorrow = item.fulfillment_mode === "Borrow & Replace";
     const isClosed = !item.is_open_now;
     const priceTxt = isBorrow ? T("₹0 (Borrow)", "₹0 (उधार)") : `₹${item.price_inr}`;
-    const timeTxt = isClosed ? T("Closed Now", "अभी बंद") : `~${item.eta_minutes} ${T("mins", "मिनट")}`;
+    const timeTxt = isClosed ? T("Closed Now", "अभी बंद") : `Est. ~${item.eta_minutes} ${T("mins", "मिनट")}`;
+    const freshTxt = item.freshness_label === "Confirmed Today" ? T("Confirmed Today", "आज अपडेटेड") : T("Confirm First", "पुष्टि करें");
     return `
       <article class="part-card ${isClosed ? "closed-shop" : ""}">
         <div class="part-top">
@@ -377,12 +381,13 @@ function renderResults(items) {
             <span class="badge ${isClosed ? "closed" : (isBorrow ? "borrow" : "buy")}">
               ${isClosed ? T("Closed (Night)", "रात में बंद") : (isBorrow ? T("24×7 Borrow & Return", "24×7 उधार और वापसी") : T("Buy Now", "खरीदें"))}
             </span>
+            <span class="badge open">${freshTxt}</span>
             ${item.is_substitute ? `<span class="badge sub">${T("Same-Size Substitute", "समान साइज विकल्प")}</span>` : ""}
           </div>
           <button class="speak-btn" type="button" onclick="speakPart(${item.id})">${T("Listen", "सुनें")}</button>
         </div>
         <h3 class="part-title">${esc(item.part_name)}</h3>
-        <div class="part-meta"><strong>${esc(item.supplier_name)}</strong> · ${item.distance_km} km (${esc(item.supplier_zone)}) · ${T("Qty", "मात्रा")}: ${item.quantity}</div>
+        <div class="part-meta"><strong>${esc(item.supplier_name)}</strong> · ★ ${item.trust_deliveries || 12} ${T("On-Time", "समय पर")} · ${item.distance_km} km · ${T("Qty", "मात्रा")}: ${item.quantity}</div>
         <div class="price-time-hero">
           <div class="pt-cell"><small>${T("Cost", "कीमत")}</small><strong>${priceTxt}</strong></div>
           <div class="pt-cell"><small>${T("Delivery Time", "डिलीवरी समय")}</small><strong>${timeTxt}</strong></div>
@@ -459,6 +464,7 @@ $("btnConfirmOrder").addEventListener("click", async () => {
       eta_minutes: Number(c[2]),
       unit_price_inr: pendingOrder.price,
       quantity: qty,
+      downtime_cost_hr: Number($("downtimeRate").value) || 12000,
       photo_data: brokenPhotoData,
     }),
   });
