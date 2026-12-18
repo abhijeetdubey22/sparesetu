@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlparse
 import db
 import matcher
 
-STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "public")
 _DB_READY = False
 
 
@@ -38,17 +38,23 @@ class handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length).decode("utf-8")
         return json.loads(raw)
 
+    def _resolve_path_and_qs(self):
+        parsed = urlparse(self.path)
+        qs = parse_qs(parsed.query)
+        path = qs.pop("__path", [parsed.path])[0]
+        return path, qs
+
     def do_GET(self):
         _ensure_db()
-        parsed = urlparse(self.path)
-        path = "/" if parsed.path == "/server.py" else parsed.path
+        path, qs = self._resolve_path_and_qs()
+        if path == "/server.py":
+            path = "/"
 
         if path == "/api/health":
             self._send_json({"ok": True, "app": "SpareSetu"})
             return
 
         if path == "/api/search":
-            qs = parse_qs(parsed.query)
             q = qs.get("q", [""])[0]
             zone = qs.get("zone", ["Hingna MIDC"])[0]
             mode = qs.get("mode", ["ALL"])[0]
@@ -62,7 +68,6 @@ class handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/supplier-parts":
-            qs = parse_qs(parsed.query)
             sid = int(qs.get("supplier_id", ["1"])[0])
             self._send_json({"parts": db.get_supplier_parts(sid)})
             return
@@ -84,8 +89,7 @@ class handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         _ensure_db()
-        parsed = urlparse(self.path)
-        path = parsed.path
+        path, _ = self._resolve_path_and_qs()
         try:
             body = self._read_json()
         except Exception:

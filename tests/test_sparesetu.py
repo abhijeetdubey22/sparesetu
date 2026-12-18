@@ -12,7 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import db
 import matcher
-import server
+import app_server as server
 
 
 class TestSpareSetu(unittest.TestCase):
