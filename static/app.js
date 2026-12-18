@@ -92,7 +92,7 @@ const I18N = {
     jParseSub: "Test how SpareSetu turns unstructured shopkeeper notes into searchable, alias-matched inventory:",
     jRunParseBtn: "Run Messy-Data Parser",
     modalDelivTitle: "Choose Delivery & Time",
-    deliv1T: "My Bike Boy Pickup (~8 mins · ₹0 fee)",
+    deliv1T: "My Bike Boy Pickup (Est. ~8 mins · No delivery fee)",
     deliv1S: "Shop packs it now; your boy picks up at counter.",
     deliv2T: "Send Local Runner (~18 mins · ₹40 fee)",
     deliv2S: "Runner brings it to your factory gate.",
@@ -184,7 +184,7 @@ const I18N = {
     jParseSub: "देखें कि SpareSetu बिना फॉर्मेट वाले नोट्स को कैसे साफ लिस्ट में बदलता है:",
     jRunParseBtn: "पार्सर चलाएं",
     modalDelivTitle: "डिलीवरी और समय चुनें",
-    deliv1T: "मेरा बाइक बॉय ले आएगा (~8 मिनट · ₹0 शुल्क)",
+    deliv1T: "मेरा बाइक बॉय ले आएगा (लगभग 8 मिनट · कोई डिलीवरी शुल्क नहीं)",
     deliv1S: "दुकान अभी पैक करेगी; आपका लड़का काउंटर से लेगा।",
     deliv2T: "लोकल रनर भेजें (~18 मिनट · ₹40 शुल्क)",
     deliv2S: "रनर आपके फैक्ट्री गेट तक पहुंचाएगा।",
@@ -373,7 +373,9 @@ function renderResults(items) {
     const isClosed = !item.is_open_now;
     const priceTxt = isBorrow ? T("₹0 (Borrow)", "₹0 (उधार)") : `₹${item.price_inr}`;
     const timeTxt = isClosed ? T("Closed Now", "अभी बंद") : `Est. ~${item.eta_minutes} ${T("mins", "मिनट")}`;
-    const freshTxt = item.freshness_label === "Confirmed Today" ? T("Confirmed Today", "आज अपडेटेड") : T("Confirm First", "पुष्टि करें");
+    const freshTxt = item.freshness_label || T("Confirm first", "पुष्टि करें");
+    const relOk = item.trust_deliveries || 12;
+    const relTot = item.total_orders || relOk;
     return `
       <article class="part-card ${isClosed ? "closed-shop" : ""}">
         <div class="part-top">
@@ -381,13 +383,13 @@ function renderResults(items) {
             <span class="badge ${isClosed ? "closed" : (isBorrow ? "borrow" : "buy")}">
               ${isClosed ? T("Closed (Night)", "रात में बंद") : (isBorrow ? T("24×7 Borrow & Return", "24×7 उधार और वापसी") : T("Buy Now", "खरीदें"))}
             </span>
-            <span class="badge open">${freshTxt}</span>
+            <span class="badge open">${esc(freshTxt)}</span>
             ${item.is_substitute ? `<span class="badge sub">${T("Same-Size Substitute", "समान साइज विकल्प")}</span>` : ""}
           </div>
           <button class="speak-btn" type="button" onclick="speakPart(${item.id})">${T("Listen", "सुनें")}</button>
         </div>
         <h3 class="part-title">${esc(item.part_name)}</h3>
-        <div class="part-meta"><strong>${esc(item.supplier_name)}</strong> · ★ ${item.trust_deliveries || 12} ${T("On-Time", "समय पर")} · ${item.distance_km} km · ${T("Qty", "मात्रा")}: ${item.quantity}</div>
+        <div class="part-meta"><strong>${esc(item.supplier_name)}</strong> · ★ ${relOk}/${relTot} ${T("On-Time (Demo)", "समय पर")} · ${item.distance_km} km · ${T("Qty", "मात्रा")}: ${item.quantity}</div>
         <div class="price-time-hero">
           <div class="pt-cell"><small>${T("Cost", "कीमत")}</small><strong>${priceTxt}</strong></div>
           <div class="pt-cell"><small>${T("Delivery Time", "डिलीवरी समय")}</small><strong>${timeTxt}</strong></div>

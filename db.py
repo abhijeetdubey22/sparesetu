@@ -15,6 +15,23 @@ def _default_db_path() -> str:
 DB_PATH = _default_db_path()
 
 
+def _format_freshness(updated_at: str) -> str:
+    try:
+        dt = datetime.strptime(str(updated_at)[:16], "%Y-%m-%d %H:%M")
+        mins = max(0, int((datetime.now() - dt).total_seconds() // 60))
+        if mins < 2:
+            return "Confirmed just now"
+        if mins < 60:
+            return f"Confirmed {mins}m ago"
+        hrs = mins // 60
+        if hrs < 24:
+            return f"Confirmed {hrs}h ago"
+        days = hrs // 24
+        return f"Listed {days}d ago — confirm first"
+    except Exception:
+        return "Confirm stock first"
+
+
 def get_conn(db_path: Optional[str] = None) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path or DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -38,7 +55,8 @@ def init_db(db_path: Optional[str] = None, seed: bool = True) -> None:
             lends_parts INTEGER NOT NULL DEFAULT 0,
             verified INTEGER NOT NULL DEFAULT 1,
             night_open INTEGER NOT NULL DEFAULT 0,
-            trust_deliveries INTEGER NOT NULL DEFAULT 12
+            trust_deliveries INTEGER NOT NULL DEFAULT 12,
+            total_orders INTEGER NOT NULL DEFAULT 12
         );
 
         CREATE TABLE IF NOT EXISTS parts (
@@ -97,6 +115,7 @@ def init_db(db_path: Optional[str] = None, seed: bool = True) -> None:
     # Safe migrations for existing DB files
     _ensure_column(conn, "suppliers", "night_open", "INTEGER NOT NULL DEFAULT 0")
     _ensure_column(conn, "suppliers", "trust_deliveries", "INTEGER NOT NULL DEFAULT 12")
+    _ensure_column(conn, "suppliers", "total_orders", "INTEGER NOT NULL DEFAULT 12")
     _ensure_column(conn, "requests", "delivery_option", "TEXT NOT NULL DEFAULT 'MIDC Runner'")
     _ensure_column(conn, "requests", "delivery_fee_inr", "INTEGER NOT NULL DEFAULT 40")
     _ensure_column(conn, "requests", "unit_price_inr", "INTEGER NOT NULL DEFAULT 0")
@@ -152,8 +171,8 @@ def _seed_nagpur_ecosystem(conn: sqlite3.Connection) -> None:
         ("Butibori Mill & Belt House", "Dealer", "Butibori MIDC", "A-19, Butibori MIDC", "+91-98230-66320", 20.9240, 78.9970, 0, 1, 0, 17),
     ]
     conn.executemany(
-        "INSERT INTO suppliers (name, supplier_type, zone, address, phone, lat, lon, lends_parts, verified, night_open, trust_deliveries) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-        suppliers,
+        "INSERT INTO suppliers (name, supplier_type, zone, address, phone, lat, lon, lends_parts, verified, night_open, trust_deliveries, total_orders) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        [s + (s[10],) for s in suppliers],
     )
     conn.commit()
 
@@ -205,7 +224,7 @@ def search_parts(
     rows = conn.execute(
         """
         SELECT p.*, s.name AS supplier_name, s.supplier_type, s.zone AS supplier_zone,
-               s.address, s.phone, s.lat, s.lon, s.night_open, s.trust_deliveries
+               s.address, s.phone, s.lat, s.lon, s.night_open, s.trust_deliveries, s.total_orders
         FROM parts p
         JOIN suppliers s ON p.supplier_id = s.id
         WHERE p.quantity > 0
@@ -229,8 +248,7 @@ def search_parts(
         item["eta_minutes"] = eta
         item["is_open_now"] = bool(item["night_open"]) if night_shift else True
         item["is_substitute"] = bool(query.strip() and conf < 95 and conf >= 75)
-        today_prefix = datetime.now().strftime("%Y-%m-%d")
-        item["freshness_label"] = "Confirmed Today" if str(item.get("updated_at", "")).startswith(today_prefix) else "Confirm Stock First"
+        item["freshness_label"] = _format_freshness(item.get("updated_at", ""))
         matches.append(item)
 
     matches.sort(key=lambda x: (not x["is_open_now"], -x["match_confidence"], x["eta_minutes"], x["distance_km"]))
@@ -334,7 +352,12 @@ def advance_request_status(req_id: int, next_status: str, db_path: Optional[str]
     if next_status == "Packing Now" and row and row["part_id"]:
         conn.execute("UPDATE parts SET updated_at = ? WHERE id = ?", (datetime.now().strftime("%Y-%m-%d %H:%M"), row["part_id"]))
     if next_status == "Delivered" and row and row["supplier_id"] and row["status"] != "Delivered":
-        conn.execute("UPDATE suppliers SET trust_deliveries = trust_deliveries + 1 WHERE id = ?", (row["supplier_id"],))
+        conn.execute(
+            "UPDATE suppliers SET trust_deliveries = trust_deliveries + 1, total_orders = total_orders + 1 WHERE id = ?",
+            (row["supplier_id"],),
+        )
+    elif next_status == "Cancelled" and row and row["supplier_id"] and row["status"] != "Cancelled":
+        conn.execute("UPDATE suppliers SET total_orders = total_orders + 1 WHERE id = ?", (row["supplier_id"],))
     conn.execute("UPDATE requests SET status = ? WHERE id = ?", (next_status, req_id))
     conn.commit()
     conn.close()
@@ -400,6 +423,10 @@ def add_broadcast_reply(
     )
     reply_id = cur.lastrowid
     conn.execute("UPDATE requests SET status = 'Offer Received' WHERE id = ? AND status = 'Broadcast Sent'", (req_id,))
+    # Refresh supplier's matching parts freshness immediately on live quote confirmation
+    sup = conn.execute("SELECT id FROM suppliers WHERE name = ?", (supplier_name,)).fetchone()
+    if sup:
+        conn.execute("UPDATE parts SET updated_at = ? WHERE supplier_id = ?", (now, sup["id"]))
     conn.commit()
     conn.close()
     return reply_id

@@ -5,12 +5,16 @@ Built by **Team HawkVzon** for **Junction 2027 (Advantage Vidarbha)** — *Probl
 ## What SpareSetu Solves
 When a factory machine stops in Hingna MIDC or MIHAN because of a failed bearing, sensor, belt, or valve, the exact part often sits idle 1–2 km away in a local dealer's shop or a neighboring factory's store. SpareSetu bridges that gap in minutes without requiring shops to learn complex ERP software.
 
+## The One Story
+> At 11 PM in Hingna MIDC, a ₹410 bearing fails and stops a packaging line (estimated ₹12,000/hr loss). Instead of calling 30 closed shops, the mechanic speaks `"6205 bearing"` into SpareSetu, sees a nearby 24×7 peer factory with a **`Confirmed just now`** freshness tag and **`★ 14/14 On-Time`** reliability ratio, confirms via counter photo, sends the plant's own bike boy (no delivery fee), and generates a digital Gate Pass (`SS-NAG-XXXX`).
+
 ## Key Features
 - **Imperfect-Data Normalizer (`matcher.py`):** Parses messy WhatsApp messages, paper register shorthand (`brg`, `prox`, `vb`, `4 nos`, `Rs 420`), and dirty CSVs into clean searchable inventory with dimension aliases (e.g., `25x52x15` → `SKF 6205-2Z`).
 - **Zero-Jargon Bilingual UI (`EN / हिंदी`) + Voice Readouts:** Built for non-tech factory mechanics and local shopkeepers with picture-first selection, Mic voice search, and **Listen (`सुनें`)** audio readouts.
-- **3 Delivery Modes + Counter Photo Check:** Choose **My Bike Boy Pickup (`₹0`, ~8 min)**, **MIDC Runner (`₹40`, ~18 min)**, or **Shop Delivery (~28 min)**, with real counter photo verification and 1-tap **Digital Gate Pass (`SS-NAG-XXXX`)**.
+- **Freshness & Reliability Loop:** Time-based freshness badges (`Confirmed 12m ago` / `Listed 3d ago — confirm first`) refreshed immediately on shopkeeper quote replies, plus `on-time / total` reliability ratios (seeded demo data).
+- **3 Delivery Modes + Counter Photo Check:** **My Bike Boy Pickup (no delivery fee, Est. ~8m)**, **MIDC Runner (Est. ₹40, ~18m)**, or **Shop Delivery (Est. ~28m)**, with real counter photo verification and 1-tap **Digital Gate Pass (`SS-NAG-XXXX`)**.
 - **24×7 Night-Shift Peer Lending (`Borrow & Replace`):** When dealer shops close after 8 PM, SpareSetu highlights nearby open factories willing to lend idle spares with a 48-hour return pledge.
-- **Judge Impact & Rollout View:** Live Hingna MIDC → MIHAN SEZ → Butibori MIDC cluster breakdown, downtime cost saved (`₹`), and interactive messy-data parser tester.
+- **Judge Impact & Rollout View:** Live Hingna MIDC → MIHAN SEZ → Butibori MIDC cluster breakdown, downtime cost calculator (`₹/hr`), and interactive messy-data parser tester.
 
 ## System Architecture
 
