@@ -41,7 +41,7 @@ class handler(BaseHTTPRequestHandler):
     def do_GET(self):
         _ensure_db()
         parsed = urlparse(self.path)
-        path = parsed.path
+        path = "/" if parsed.path == "/server.py" else parsed.path
 
         if path == "/api/health":
             self._send_json({"ok": True, "app": "SpareSetu"})
