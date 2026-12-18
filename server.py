@@ -19,7 +19,7 @@ def _ensure_db():
         _DB_READY = True
 
 
-class SpareSetuHandler(BaseHTTPRequestHandler):
+class handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
@@ -203,7 +203,7 @@ def run_server(host: str = "", port: int = 0):
     resolved_port = port or int(env_port or 8000)
     resolved_host = host or ("0.0.0.0" if env_port else "127.0.0.1")
     db.init_db()
-    server = ThreadingHTTPServer((resolved_host, resolved_port), SpareSetuHandler)
+    server = ThreadingHTTPServer((resolved_host, resolved_port), handler)
     print(f"SpareSetu running at http://{resolved_host}:{resolved_port}")
     try:
         server.serve_forever()
@@ -213,8 +213,8 @@ def run_server(host: str = "", port: int = 0):
         server.server_close()
 
 
-# Vercel Python entrypoint expects top-level `handler`
-handler = SpareSetuHandler
+# Alias for local tests/imports
+SpareSetuHandler = handler
 
 if __name__ == "__main__":
     run_server()
