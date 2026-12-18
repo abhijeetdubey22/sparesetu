@@ -6,7 +6,13 @@ from typing import Dict, List, Optional
 
 from matcher import ZONE_COORDS, estimate_eta_minutes, haversine_km, score_part_match
 
-DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sparesetu.db")
+def _default_db_path() -> str:
+    if os.environ.get("VERCEL"):
+        return "/tmp/sparesetu.db"
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "sparesetu.db")
+
+
+DB_PATH = _default_db_path()
 
 
 def get_conn(db_path: Optional[str] = None) -> sqlite3.Connection:

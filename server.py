@@ -9,6 +9,14 @@ import db
 import matcher
 
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+_DB_READY = False
+
+
+def _ensure_db():
+    global _DB_READY
+    if not _DB_READY:
+        db.init_db()
+        _DB_READY = True
 
 
 class SpareSetuHandler(BaseHTTPRequestHandler):
@@ -31,6 +39,7 @@ class SpareSetuHandler(BaseHTTPRequestHandler):
         return json.loads(raw)
 
     def do_GET(self):
+        _ensure_db()
         parsed = urlparse(self.path)
         path = parsed.path
 
@@ -74,6 +83,7 @@ class SpareSetuHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
+        _ensure_db()
         parsed = urlparse(self.path)
         path = parsed.path
         try:
@@ -202,6 +212,9 @@ def run_server(host: str = "", port: int = 0):
     finally:
         server.server_close()
 
+
+# Vercel Python entrypoint expects top-level `handler`
+handler = SpareSetuHandler
 
 if __name__ == "__main__":
     run_server()
