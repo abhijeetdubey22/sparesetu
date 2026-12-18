@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#1E3A5F" />
+  <title>SpareSetu — Simple Spare Parts App</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <button id="btnHome" class="brand-btn" type="button" title="Go to Start">
+        <div class="logo-badge">SS</div>
+        <div class="brand-text">
+          <h1>SpareSetu</h1>
+          <span class="subtitle" data-i18n="tagline">Simple Spare Parts · Nagpur MIDC</span>
+        </div>
+      </button>
+      <div class="header-controls">
+        <button id="btnLang" class="pill-btn" type="button">EN / हिंदी</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== SCREEN 0: WELCOME ==================== -->
+    <section id="screen-welcome" class="screen active">
+      <div class="welcome-head">
+        <h2 data-i18n="welcomeTitle">Welcome! Who are you?</h2>
+        <p data-i18n="welcomeSub">Tap one big box below to start. Easy 3-step app — no computer skills needed.</p>
+      </div>
+
+      <div class="role-cards">
+        <button id="pickFactory" class="big-role-card factory-card" type="button">
+          <div class="role-ico-wrap blue">
+            <svg class="role-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 20h20"/><path d="M4 20V8l6 4V8l6 4V4h4v16"/></svg>
+          </div>
+          <div class="role-copy">
+            <strong data-i18n="cardFactoryTitle">I Need a Part (Factory)</strong>
+            <span data-i18n="cardFactorySub">Machine stopped? Find a nearby shop in 3 simple steps.</span>
+          </div>
+          <span class="arrow-go" data-i18n="startGo">Start →</span>
+        </button>
+
+        <button id="pickShop" class="big-role-card shop-card" type="button">
+          <div class="role-ico-wrap green">
+            <svg class="role-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+          </div>
+          <div class="role-copy">
+            <strong data-i18n="cardShopTitle">I Sell Parts (Shopkeeper)</strong>
+            <span data-i18n="cardShopSub">Add your parts in 30 seconds and get factory orders on phone.</span>
+          </div>
+          <span class="arrow-go" data-i18n="startGo">Start →</span>
+        </button>
+      </div>
+
+      <div class="trust-strip">
+        <div class="trust-pill">
+          <strong data-i18n="trust1T">Works on Paper &amp; WhatsApp</strong>
+          <span data-i18n="trust1S">No complex software needed</span>
+        </div>
+        <div class="trust-pill">
+          <strong data-i18n="trust2T">24×7 Night-Shift Ready</strong>
+          <span data-i18n="trust2S">Borrow from nearby open factories</span>
+        </div>
+        <div class="trust-pill">
+          <strong data-i18n="trust3T">~18 Min MIDC Delivery</strong>
+          <span data-i18n="trust3S">Bike boy, Runner or Shop delivery</span>
+        </div>
+      </div>
+
+      <div class="welcome-footer">
+        <button id="pickJudge" class="judge-link-btn" type="button" data-i18n="judgeBtn">
+          View Impact, Hingna→MIHAN Scale &amp; Messy-Data Demo (For Judges) →
+        </button>
+      </div>
+    </section>
+
+    <!-- ==================== FACTORY FLOW ==================== -->
+    <section id="screen-factory" class="screen">
+      <div class="guide-bar">
+        <button class="back-btn" id="btnFactoryBack" type="button" data-i18n="backBtn">← Back</button>
+        <div class="steps-indicator">
+          <span id="fInd1" class="step-pill active" data-i18n="fInd1">1. What Broke?</span>
+          <span class="sep">›</span>
+          <span id="fInd2" class="step-pill" data-i18n="fInd2">2. Pick Shop</span>
+          <span class="sep">›</span>
+          <span id="fInd3" class="step-pill" data-i18n="fInd3">3. Track Order</span>
+        </div>
+      </div>
+
+      <!-- STEP 1 -->
+      <div id="f-step-1" class="step-pane active">
+        <div class="card-box">
+          <h2 data-i18n="fStep1Title">Step 1: What part do you need?</h2>
+          <p class="muted" data-i18n="fStep1Sub">Tap a picture below, OR type/speak any part name (even if it is not in the pictures).</p>
+
+          <div class="form-row" style="margin-bottom:14px;">
+            <div class="field grow">
+              <label for="factoryNameInput" data-i18n="factoryNameLbl">Your Factory Name</label>
+              <input id="factoryNameInput" type="text" value="Hingna Packaging Pvt Ltd" />
+            </div>
+            <div class="field">
+              <label for="zoneSelect" data-i18n="yourArea">Where is your factory?</label>
+              <select id="zoneSelect">
+                <option value="Hingna MIDC">Hingna MIDC</option>
+                <option value="MIHAN SEZ">MIHAN SEZ</option>
+                <option value="Butibori MIDC">Butibori MIDC</option>
+                <option value="Wadi">Wadi</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="cat-grid">
+            <button class="cat-card" data-q="bearing" type="button">
+              <svg class="cat-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><circle cx="12" cy="6" r="1"/><circle cx="12" cy="18" r="1"/></svg>
+              <span data-i18n="catBearing">Bearing</span>
+            </button>
+            <button class="cat-card" data-q="belt" type="button">
+              <svg class="cat-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="7" cy="12" rx="4" ry="7"/><ellipse cx="17" cy="12" rx="4" ry="7"/><line x1="7" y1="5" x2="17" y2="5"/><line x1="7" y1="19" x2="17" y2="19"/></svg>
+              <span data-i18n="catBelt">V-Belt</span>
+            </button>
+            <button class="cat-card" data-q="sensor" type="button">
+              <svg class="cat-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="8" width="12" height="8" rx="2"/><path d="M16 12h5"/></svg>
+              <span data-i18n="catSensor">Sensor</span>
+            </button>
+            <button class="cat-card" data-q="valve" type="button">
+              <svg class="cat-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 14h16"/><path d="M12 14V6"/><path d="M8 6h8"/><circle cx="12" cy="14" r="3"/></svg>
+              <span data-i18n="catValve">Valve</span>
+            </button>
+            <button class="cat-card other-card" data-q="" type="button">
+              <svg class="cat-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+              <span data-i18n="catOther">Other / Type Name</span>
+            </button>
+          </div>
+
+          <div class="field" style="margin-top:14px;">
+            <label for="searchQuery" data-i18n="searchLbl">Type or speak part name / number</label>
+            <div class="input-wrap">
+              <input id="searchQuery" type="search" placeholder="e.g. 6205 bearing, water pump, fuse..." />
+              <button id="btnVoiceSearch" class="mic-btn" type="button" aria-label="Speak part name">
+                <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Optional Broken Part Photo -->
+          <div class="photo-attach-row">
+            <label class="btn ghost sm file-btn">
+              <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              <span data-i18n="attachBrokenPhoto">Attach Broken Part Photo (Optional)</span>
+              <input id="brokenPhotoInput" type="file" accept="image/*" hidden />
+            </label>
+            <img id="brokenPhotoPreview" class="thumb-preview hidden" alt="Broken part preview" />
+          </div>
+
+          <div class="btn-row">
+            <button id="btnSearch" class="btn primary full" type="button" data-i18n="findBtn">See Shops &amp; Prices →</button>
+          </div>
+          <div class="btn-row" style="margin-top:8px;">
+            <button id="btnGoToOrders" class="btn ghost full" type="button" data-i18n="viewMyOrdersBtn">View My Active Orders</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 2 -->
+      <div id="f-step-2" class="step-pane">
+        <div class="step2-top">
+          <div>
+            <h2 id="step2Heading">Available Nearby</h2>
+            <p class="muted" id="step2Sub" data-i18n="step2Sub">Check ₹ Cost and Delivery Time, then tap Order.</p>
+          </div>
+          <button id="btnNightShift" class="shift-toggle" type="button">Day Shift</button>
+        </div>
+
+        <!-- Inline Quick Search on Step 2 -->
+        <div class="inline-search-bar">
+          <input id="step2SearchInput" type="search" placeholder="Search another part (e.g. B-52, 24V sensor)..." />
+          <button id="btnStep2Search" class="btn primary sm" type="button" data-i18n="searchGoBtn">Search</button>
+        </div>
+
+        <div class="route-visual" aria-label="Nagpur Industrial Route">
+          <div class="rv-node you">
+            <span class="rv-dot"></span>
+            <strong id="rvOrigin">Hingna MIDC</strong>
+            <small data-i18n="yourFactoryLbl">Your Factory</small>
+          </div>
+          <div class="rv-line"><span data-i18n="runnerRadius">~8–22 min runner radius</span></div>
+          <div class="rv-node dest">
+            <span class="rv-dot green"></span>
+            <strong id="rvCount">0 Matches</strong>
+            <small data-i18n="nearestStockLbl">Nearest Stock</small>
+          </div>
+        </div>
+
+        <div id="resultsList" class="cards-grid"></div>
+
+        <div class="broadcast-bar">
+          <div>
+            <strong data-i18n="cantFindTitle">Part not here? Ask all nearby shops</strong>
+            <span data-i18n="cantFindSub">Nearby shops will reply with Price &amp; Delivery Time.</span>
+          </div>
+          <button id="btnBroadcast" class="btn warn" type="button" data-i18n="askAllBtn">Ask All Shops</button>
+        </div>
+      </div>
+
+      <!-- STEP 3 -->
+      <div id="f-step-3" class="step-pane">
+        <div class="section-head">
+          <h2 data-i18n="myOrdersTitle">My Orders &amp; Gate Pass</h2>
+          <button id="btnNewSearch" class="btn primary sm" type="button" data-i18n="newPartBtn">+ Need Another Part</button>
+        </div>
+        <div id="factoryOrdersList" class="requests-list"></div>
+      </div>
+    </section>
+
+    <!-- ==================== SHOPKEEPER FLOW ==================== -->
+    <section id="screen-shop" class="screen">
+      <div class="guide-bar">
+        <button class="back-btn" id="btnShopBack" type="button" data-i18n="homeBtn">← Home</button>
+        <div class="shop-khata-pill">
+          <span data-i18n="earnedToday">Today's Sales:</span> <strong id="shopEarned">₹0</strong>
+        </div>
+      </div>
+
+      <!-- Active Shop Selector at Top (Filters Orders & Shelf!) -->
+      <div class="card-box" style="margin-bottom:12px; padding:12px 14px;">
+        <div class="board-header" style="margin-bottom:6px;">
+          <label for="shopSelect" data-i18n="yourShopLbl" style="margin:0;">Active Shop / Store</label>
+          <button id="btnToggleNewShop" class="btn ghost sm" type="button" data-i18n="regShopBtn">+ Register New Shop</button>
+        </div>
+        <select id="shopSelect"></select>
+
+        <div id="newShopBox" class="new-shop-box hidden" style="margin-top:10px; margin-bottom:0;">
+          <div class="form-row">
+            <div class="field grow">
+              <label for="newShopName" data-i18n="newShopNameLbl">New Shop / Factory Name</label>
+              <input id="newShopName" type="text" placeholder="e.g. Balaji Bearing House" />
+            </div>
+            <div class="field">
+              <label for="newShopZone" data-i18n="areaLbl">Area</label>
+              <select id="newShopZone">
+                <option value="Hingna MIDC">Hingna MIDC</option>
+                <option value="MIHAN SEZ">MIHAN SEZ</option>
+                <option value="Butibori MIDC">Butibori MIDC</option>
+                <option value="Wadi">Wadi</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="newShopPhone" data-i18n="phoneLbl">Phone</label>
+              <input id="newShopPhone" type="tel" placeholder="+91-98230-..." />
+            </div>
+          </div>
+          <div class="btn-row">
+            <button id="btnCreateShop" class="btn primary sm" type="button" data-i18n="saveShopBtn">Save My Shop</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="shop-tabs">
+        <button id="sTabOrders" class="shop-tab active" type="button">
+          <span data-i18n="shopOrdersTabLbl">1. Factory Orders</span> (<span id="shopOrderCount">0</span>)
+        </button>
+        <button id="sTabAdd" class="shop-tab" type="button" data-i18n="shopTabAdd">2. Add &amp; Edit My Parts</button>
+      </div>
+
+      <!-- SHOP ORDERS -->
+      <div id="s-pane-orders" class="step-pane active">
+        <div class="card-box">
+          <div class="board-header">
+            <h2 data-i18n="incomingOrdersTitle">Orders For Your Shop</h2>
+            <button id="btnRefreshShop" class="btn ghost sm" type="button" data-i18n="refreshBtn">Refresh</button>
+          </div>
+          <p class="muted" data-i18n="shopOrderGuide">Tap Listen to hear the order. Attach a counter photo &amp; tap YES to pack.</p>
+          <div id="shopOrdersList" class="requests-list"></div>
+        </div>
+      </div>
+
+      <!-- SHOP ADD & EDIT SHELF -->
+      <div id="s-pane-add" class="step-pane">
+        <div class="card-box">
+          <h2 data-i18n="sellTitle">Add Any Part to Sell (2 Quick Steps)</h2>
+
+          <label class="field-lbl" data-i18n="step2CatLbl">Step 1: What kind of part is it?</label>
+          <div class="quick-sell-cats">
+            <button class="qcat active" data-cat="Bearing" type="button" data-i18n="catBearing">Bearing</button>
+            <button class="qcat" data-cat="Belt" type="button" data-i18n="catBelt">V-Belt</button>
+            <button class="qcat" data-cat="Sensor" type="button" data-i18n="catSensor">Sensor</button>
+            <button class="qcat" data-cat="Valve" type="button" data-i18n="catValve">Valve</button>
+            <button class="qcat" data-cat="General Spare" type="button" data-i18n="catOtherShort">Other Part</button>
+          </div>
+
+          <div class="form-row" style="margin-top:12px;">
+            <div class="field grow">
+              <label for="quickPartCode" data-i18n="partNumLbl">Step 2: Type ANY Part Name or Number</label>
+              <input id="quickPartCode" type="text" placeholder="e.g. SKF 6205, Motor Seal, Brass Valve..." />
+            </div>
+            <div class="field" style="min-width:120px;">
+              <label for="quickQty" data-i18n="qtyLbl">How many?</label>
+              <div class="qty-box">
+                <button id="qtyMinus" type="button" class="qty-btn">−</button>
+                <input id="quickQty" type="number" value="4" min="1" />
+                <button id="qtyPlus" type="button" class="qty-btn">+</button>
+              </div>
+            </div>
+            <div class="field" style="min-width:120px;">
+              <label for="quickPrice" data-i18n="priceLbl">Price (₹)</label>
+              <input id="quickPrice" type="number" value="420" min="0" />
+            </div>
+            <div class="field" style="min-width:160px;">
+              <label for="quickMode" data-i18n="sellModeLbl">Type</label>
+              <select id="quickMode">
+                <option value="Buy">Sell (Buy Now)</option>
+                <option value="Borrow & Replace">Lend (Borrow &amp; Return)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button id="btnQuickSell" class="btn green full" type="button" data-i18n="putOnSaleBtn">Put on Sale Now ✓</button>
+          </div>
+
+          <details class="notebook-box">
+            <summary data-i18n="notebookToggle">Have many parts in a Notebook or WhatsApp? Paste here</summary>
+            <textarea id="messyInput" rows="4" placeholder="SKF 6205 brg - 4 nos - Rs 420&#10;Water pump seal 2 pcs 300/-"></textarea>
+            <div class="btn-row">
+              <label class="btn ghost sm file-btn">
+                <span data-i18n="uploadFileBtn">Upload File</span>
+                <input id="csvFile" type="file" accept=".csv,.txt" hidden />
+              </label>
+              <button id="btnSaveNotebook" class="btn primary sm" type="button" data-i18n="addNotebookBtn">Add All Parts</button>
+            </div>
+          </details>
+
+          <div class="shelf-section">
+            <h3 style="margin:14px 0 8px; font-size:15px;" data-i18n="myShelfTitle">My Listed Parts (Tap − / + to Update Stock)</h3>
+            <div id="myShelfList" class="shelf-list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== JUDGE / IMPACT & SCALE VIEW ==================== -->
+    <section id="screen-judge" class="screen">
+      <div class="guide-bar">
+        <button class="back-btn" id="btnJudgeBack" type="button" data-i18n="homeBtn">← Home</button>
+        <span class="badge open">JUNCTION 2027 · IMPACT &amp; SCALE PROOF</span>
+      </div>
+
+      <div class="khata-strip">
+        <div class="kpi-card accent"><div class="kpi-label" data-i18n="jSavedLbl">Downtime Saved</div><div class="kpi-val" id="jSaved">₹0</div></div>
+        <div class="kpi-card"><div class="kpi-label" data-i18n="jEtaLbl">Avg Pickup Time</div><div class="kpi-val" id="jEta">16 min</div></div>
+        <div class="kpi-card"><div class="kpi-label" data-i18n="jPartsLbl">Active Local Parts</div><div class="kpi-val" id="jParts">0</div></div>
+        <div class="kpi-card"><div class="kpi-label" data-i18n="jNodesLbl">Verified Nodes</div><div class="kpi-val" id="jNodes">0</div></div>
+      </div>
+
+      <div class="card-box" style="margin-bottom:14px;">
+        <h2 data-i18n="jScaleTitle">Start Small → Grow (Nagpur Industrial Rollout)</h2>
+        <p class="muted" data-i18n="jScaleSub">Live node distribution across Vidarbha industrial zones from SQLite:</p>
+        <div id="clusterRollout" class="cluster-grid"></div>
+      </div>
+
+      <div class="card-box">
+        <h2 data-i18n="jParseTitle">Imperfect-Data Normalizer (Paper / WhatsApp / Excel)</h2>
+        <p class="muted" data-i18n="jParseSub">Test how SpareSetu turns unstructured shopkeeper notes into searchable, alias-matched inventory:</p>
+        <textarea id="jMessyInput" rows="3">SKF 6205 brg - 4 nos - Rs 420
+24v pnp prox sensor Omron, qty 2, ₹1150
+Fenner B-52 vb 6 pcs 345/-</textarea>
+        <div class="btn-row">
+          <button id="btnJudgeParse" class="btn primary sm" type="button" data-i18n="jRunParseBtn">Run Messy-Data Parser</button>
+        </div>
+        <div id="jParseOut" class="shelf-list" style="margin-top:10px;"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Delivery Choice Modal -->
+  <div id="orderModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h2 data-i18n="modalDelivTitle">Choose Delivery &amp; Time</h2>
+      <p id="modalPartInfo" class="muted"></p>
+      <div class="field" style="margin-bottom:10px;">
+        <label for="orderQtyInput" data-i18n="orderQtyLbl">How many pieces do you need?</label>
+        <input id="orderQtyInput" type="number" value="1" min="1" max="10" />
+      </div>
+      <div class="deliv-options">
+        <label class="deliv-opt">
+          <input type="radio" name="delivOpt" value="Bike Boy Pickup|0|8" />
+          <div>
+            <strong data-i18n="deliv1T">My Bike Boy Pickup (~8 mins · ₹0 fee)</strong>
+            <span data-i18n="deliv1S">Shop packs it now; your boy picks up at counter.</span>
+          </div>
+        </label>
+        <label class="deliv-opt">
+          <input type="radio" name="delivOpt" value="MIDC Runner|40|18" checked />
+          <div>
+            <strong data-i18n="deliv2T">Send Local Runner (~18 mins · ₹40 fee)</strong>
+            <span data-i18n="deliv2S">Runner brings it to your factory gate.</span>
+          </div>
+        </label>
+        <label class="deliv-opt">
+          <input type="radio" name="delivOpt" value="Shop Delivery|0|28" />
+          <div>
+            <strong data-i18n="deliv3T">Shopkeeper Delivery (~28 mins)</strong>
+            <span data-i18n="deliv3S">Pay Cash / UPI at factory gate.</span>
+          </div>
+        </label>
+      </div>
+      <div class="modal-summary" id="modalTotalLine"></div>
+      <div class="btn-row">
+        <button id="btnCancelOrder" class="btn ghost" type="button" data-i18n="cancelBtn">Cancel</button>
+        <button id="btnConfirmOrder" class="btn green grow-btn" type="button" data-i18n="confirmOrderBtn">Confirm Order</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gate Pass Modal -->
+  <div id="passModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="pass-head">
+        <strong data-i18n="gatePassHead">SPARESETU GATE PASS / BILL</strong>
+        <span id="passCode" class="badge buy">SS-NAG-1001</span>
+      </div>
+      <div id="passBody" class="pass-body"></div>
+      <div class="btn-row">
+        <button id="btnCopyWa" class="btn green grow-btn" type="button" data-i18n="copyWaBtn">Copy for WhatsApp / Driver</button>
+        <button id="btnClosePass" class="btn ghost" type="button" data-i18n="closeBtn">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

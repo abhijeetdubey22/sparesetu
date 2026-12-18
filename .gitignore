@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+*.pyo
+sparesetu.db
+.chrome_tmp/
+*.png
+.DS_Store

@@ -1,0 +1,207 @@
+"""Threaded HTTP + JSON REST API server for SpareSetu."""
+import json
+import mimetypes
+import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import db
+import matcher
+
+STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+
+
+class SpareSetuHandler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+    def _send_json(self, payload, status: int = 200):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self):
+        length = int(self.headers.get("Content-Length", 0))
+        if length <= 0:
+            return {}
+        raw = self.rfile.read(length).decode("utf-8")
+        return json.loads(raw)
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path == "/api/health":
+            self._send_json({"ok": True, "app": "SpareSetu"})
+            return
+
+        if path == "/api/search":
+            qs = parse_qs(parsed.query)
+            q = qs.get("q", [""])[0]
+            zone = qs.get("zone", ["Hingna MIDC"])[0]
+            mode = qs.get("mode", ["ALL"])[0]
+            night = qs.get("night", ["0"])[0] == "1"
+            results = db.search_parts(q, requester_zone=zone, mode_filter=mode, night_shift=night)
+            self._send_json({"results": results, "zones": list(matcher.ZONE_COORDS.keys())})
+            return
+
+        if path == "/api/dashboard":
+            self._send_json(db.get_dashboard_state())
+            return
+
+        if path == "/api/supplier-parts":
+            qs = parse_qs(parsed.query)
+            sid = int(qs.get("supplier_id", ["1"])[0])
+            self._send_json({"parts": db.get_supplier_parts(sid)})
+            return
+
+        rel = "index.html" if path == "/" else path.lstrip("/")
+        target = os.path.normpath(os.path.join(STATIC_DIR, rel))
+        if not target.startswith(STATIC_DIR) or not os.path.isfile(target):
+            self.send_error(404, "Not Found")
+            return
+
+        ctype, _ = mimetypes.guess_type(target)
+        with open(target, "rb") as f:
+            data = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype or "application/octet-stream")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        try:
+            body = self._read_json()
+        except Exception:
+            self._send_json({"error": "Invalid JSON body"}, status=400)
+            return
+
+        if path == "/api/parse-messy":
+            raw_text = body.get("raw_text", "")
+            parsed_items = matcher.parse_messy_inventory(raw_text)
+            self._send_json({"parsed": parsed_items})
+            return
+
+        if path == "/api/import-stock":
+            supplier_id = int(body.get("supplier_id", 1))
+            raw_text = body.get("raw_text", "")
+            fulfillment_mode = body.get("fulfillment_mode", "Buy")
+            source_format = body.get("source_format", "Notebook/WhatsApp")
+            parsed_items = matcher.parse_messy_inventory(raw_text)
+            if not parsed_items:
+                self._send_json({"error": "No parts could be detected"}, status=400)
+                return
+            count = db.add_supplier_parts(supplier_id, parsed_items, fulfillment_mode, source_format)
+            self._send_json({"ok": True, "inserted": count, "parsed": parsed_items})
+            return
+
+        if path == "/api/requests":
+            req_id = db.create_request(
+                requester_factory=body.get("requester_factory", "Hingna Packaging Pvt Ltd"),
+                requester_zone=body.get("requester_zone", "Hingna MIDC"),
+                part_query=body.get("part_query", ""),
+                part_id=body.get("part_id"),
+                supplier_id=body.get("supplier_id"),
+                mode=body.get("mode", "Buy"),
+                downtime_cost_hr=int(body.get("downtime_cost_hr", 12000)),
+                eta_minutes=int(body.get("eta_minutes", 18)),
+                delivery_option=body.get("delivery_option", "MIDC Runner"),
+                delivery_fee_inr=int(body.get("delivery_fee_inr", 40)),
+                unit_price_inr=int(body.get("unit_price_inr", 0)),
+                quantity=int(body.get("quantity", 1)),
+                photo_data=body.get("photo_data", ""),
+            )
+            self._send_json({"ok": True, "request_id": req_id})
+            return
+
+        if path == "/api/requests/status":
+            req_id = int(body.get("request_id"))
+            next_status = body.get("status", "Runner Dispatched")
+            db.advance_request_status(req_id, next_status)
+            self._send_json({"ok": True})
+            return
+
+        if path == "/api/broadcast/accept":
+            req_id = int(body.get("request_id"))
+            reply_id = int(body.get("reply_id"))
+            db.accept_broadcast_offer(req_id, reply_id)
+            self._send_json({"ok": True})
+            return
+
+        if path == "/api/suppliers":
+            name = (body.get("name") or "").strip()
+            if not name:
+                self._send_json({"error": "Shop name required"}, status=400)
+                return
+            sid = db.register_supplier(
+                name=name,
+                zone=body.get("zone", "Hingna MIDC"),
+                phone=body.get("phone", "+91-98230-00000"),
+                supplier_type=body.get("supplier_type", "Dealer"),
+                address=body.get("address", ""),
+            )
+            self._send_json({"ok": True, "supplier_id": sid})
+            return
+
+        if path == "/api/parts/update":
+            try:
+                part_id = int(body.get("part_id"))
+            except (TypeError, ValueError):
+                self._send_json({"error": "Invalid part_id"}, status=400)
+                return
+            qty = body.get("quantity")
+            price = body.get("price_inr")
+            db.update_part_stock(
+                part_id,
+                quantity=int(qty) if qty is not None else None,
+                price_inr=int(price) if price is not None else None,
+            )
+            self._send_json({"ok": True})
+            return
+
+        if path == "/api/requests/photo-verify":
+            req_id = int(body.get("request_id"))
+            db.verify_request_photo(req_id, photo_data=body.get("photo_data", ""))
+            self._send_json({"ok": True})
+            return
+
+        if path == "/api/broadcast/reply":
+            reply_id = db.add_broadcast_reply(
+                req_id=int(body.get("request_id")),
+                supplier_name=body.get("supplier_name", "Mahalaxmi Industrial Spares"),
+                zone=body.get("zone", "Hingna MIDC"),
+                phone=body.get("phone", "+91-98230-22109"),
+                offer_mode=body.get("offer_mode", "Buy"),
+                price_inr=int(body.get("price_inr", 430)),
+                eta_minutes=int(body.get("eta_minutes", 14)),
+                note=body.get("note", "Ready at counter for immediate pickup"),
+            )
+            self._send_json({"ok": True, "reply_id": reply_id})
+            return
+
+        self.send_error(404, "Unknown endpoint")
+
+
+def run_server(host: str = "", port: int = 0):
+    env_port = os.environ.get("PORT")
+    resolved_port = port or int(env_port or 8000)
+    resolved_host = host or ("0.0.0.0" if env_port else "127.0.0.1")
+    db.init_db()
+    server = ThreadingHTTPServer((resolved_host, resolved_port), SpareSetuHandler)
+    print(f"SpareSetu running at http://{resolved_host}:{resolved_port}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    run_server()
