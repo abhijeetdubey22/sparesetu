@@ -1,1 +1,1 @@
-web: python app_server.py
+web: python server.py

@@ -7,6 +7,8 @@ from typing import Dict, List, Optional
 from matcher import ZONE_COORDS, estimate_eta_minutes, haversine_km, score_part_match
 
 def _default_db_path() -> str:
+    # NOTE: On Vercel serverless, /tmp is writable but ephemeral across cold starts.
+    # For production persistence, swap sqlite3 for Turso (libSQL), Neon Postgres, or Supabase.
     if os.environ.get("VERCEL"):
         return "/tmp/sparesetu.db"
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), "sparesetu.db")

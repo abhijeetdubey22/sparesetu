@@ -73,6 +73,16 @@ class TestSpareSetu(unittest.TestCase):
         health = self._get("/api/health")
         self.assertTrue(health["ok"])
 
+        # Verify Vercel rewrite query-path routing & CORS preflight
+        rewritten_health = self._get("/api/index.py?__path=/api/health")
+        self.assertTrue(rewritten_health["ok"])
+
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        opt_req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/search", method="OPTIONS")
+        with opener.open(opt_req) as opt_res:
+            self.assertEqual(opt_res.status, 204)
+            self.assertEqual(opt_res.headers.get("Access-Control-Allow-Origin"), "*")
+
         # Dimension alias search: 25x52x15 should match SKF 6205-2Z
         res = self._get("/api/search?q=25x52x15&zone=Hingna+MIDC")
         self.assertGreater(len(res["results"]), 0)

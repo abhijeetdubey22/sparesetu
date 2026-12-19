@@ -49,6 +49,10 @@ python server.py
 ```
 Open `http://127.0.0.1:8000` (zero external dependencies; requires Python 3.10+).
 
+## Deploy
+- **Vercel:** Import `abhijeetdubey22/sparesetu` on [vercel.com/new](https://vercel.com/new) (Framework Preset: **Other**). Frontend assets in `public/` are served from Vercel CDN, and `/api/*` routes through `vercel.json` to `api/index.py` (using `/tmp/sparesetu.db`, ephemeral on serverless; for production persistence, connect **Turso**, **Neon**, or **Supabase**).
+- **Render / Railway:** Uses `Procfile` (`web: python server.py`) and reads `PORT` automatically.
+
 ## Run Tests
 ```bash
 python tests/test_sparesetu.py
