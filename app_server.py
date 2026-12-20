@@ -1,15 +1,28 @@
 """Threaded HTTP + JSON REST API server for SpareSetu."""
+import base64
+import binascii
 import json
 import mimetypes
 import os
+import re
+import sqlite3
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Tuple
 from urllib.parse import parse_qs, urlparse
 
 import db
 import matcher
 
-STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "public")
+STATIC_DIR = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "public"))
+MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MB
+MAX_PHOTO_BYTES = 512 * 1024  # 512 KB decoded
+_DATA_URL_RE = re.compile(r"^data:image/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=\s]+)$", re.I)
 _DB_READY = False
+
+
+class PayloadTooLargeError(Exception):
+    """Raised when HTTP request body exceeds MAX_BODY_BYTES (HTTP 413)."""
 
 
 def _ensure_db():
@@ -17,6 +30,44 @@ def _ensure_db():
     if not _DB_READY:
         db.init_db()
         _DB_READY = True
+
+
+def _decode_and_validate_photo(photo_data: str) -> Tuple[str, bytes]:
+    """Validate a base64 image data URL and return (mime_type, raw_bytes)."""
+    if not isinstance(photo_data, str):
+        raise ValueError("Photo must be a base64 image data URL")
+    s = photo_data.strip()
+    m = _DATA_URL_RE.match(s)
+    if not m:
+        raise ValueError("Only JPEG, PNG, or WebP base64 images are allowed")
+    subtype = m.group(1).lower()
+    mime = "image/jpeg" if subtype == "jpg" else f"image/{subtype}"
+    b64 = re.sub(r"\s+", "", m.group(2))
+    try:
+        raw = base64.b64decode(b64, validate=True)
+    except (binascii.Error, ValueError):
+        raise ValueError("Invalid base64 image payload")
+    if len(raw) == 0 or len(raw) > MAX_PHOTO_BYTES:
+        raise ValueError("Photo must be non-empty and under 512 KB")
+
+    # Verify image magic bytes match declared MIME type
+    valid_sig = (
+        (mime == "image/jpeg" and raw.startswith(b"\xff\xd8\xff"))
+        or (mime == "image/png" and raw.startswith(b"\x89PNG\r\n\x1a\n"))
+        or (mime == "image/webp" and len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP")
+    )
+    if not valid_sig:
+        raise ValueError("Image file content does not match declared format")
+    return mime, raw
+
+
+def _validate_photo_data(photo_data, required: bool = False) -> str:
+    if photo_data is None or photo_data == "":
+        if required:
+            raise ValueError("A valid counter photo (JPEG/PNG/WebP) is required")
+        return ""
+    mime, raw = _decode_and_validate_photo(photo_data)
+    return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
 
 
 class handler(BaseHTTPRequestHandler):
@@ -33,6 +84,7 @@ class handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
         self._send_cors_headers()
         self.end_headers()
         self.wfile.write(body)
@@ -43,12 +95,23 @@ class handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-    def _read_json(self):
-        length = int(self.headers.get("Content-Length", 0))
-        if length <= 0:
+    def _read_json(self) -> dict:
+        raw_len = self.headers.get("Content-Length", "0")
+        try:
+            length = int(raw_len)
+        except (TypeError, ValueError):
+            raise ValueError("Invalid Content-Length header")
+        if length < 0:
+            raise ValueError("Invalid Content-Length header")
+        if length > MAX_BODY_BYTES:
+            raise PayloadTooLargeError("Request body exceeds 2 MB limit")
+        if length == 0:
             return {}
         raw = self.rfile.read(length).decode("utf-8")
-        return json.loads(raw)
+        parsed = json.loads(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError("JSON body must be an object")
+        return parsed
 
     def _resolve_path_and_qs(self):
         parsed = urlparse(self.path)
@@ -64,7 +127,7 @@ class handler(BaseHTTPRequestHandler):
                 path = "/"
 
             if path == "/api/health":
-                self._send_json({"ok": True, "app": "SpareSetu"})
+                self._send_json({"ok": True, "app": "SpareSetu", "ist_hour": db.now_ist().hour})
                 return
 
             if path == "/api/search":
@@ -73,11 +136,17 @@ class handler(BaseHTTPRequestHandler):
                 mode = qs.get("mode", ["ALL"])[0]
                 night = qs.get("night", ["0"])[0] == "1"
                 results = db.search_parts(q, requester_zone=zone, mode_filter=mode, night_shift=night)
-                self._send_json({"results": results, "zones": list(matcher.ZONE_COORDS.keys())})
+                self._send_json({
+                    "results": results,
+                    "zones": list(matcher.ZONE_COORDS.keys()),
+                    "delivery_options": matcher.DELIVERY_OPTIONS,
+                    "ist_hour": db.now_ist().hour,
+                })
                 return
 
             if path == "/api/dashboard":
-                self._send_json(db.get_dashboard_state())
+                client_id = (qs.get("client_id", [""])[0] or "").strip()[:64]
+                self._send_json(db.get_dashboard_state(client_id=client_id))
                 return
 
             if path == "/api/supplier-parts":
@@ -85,13 +154,31 @@ class handler(BaseHTTPRequestHandler):
                 self._send_json({"parts": db.get_supplier_parts(sid)})
                 return
 
+            if path == "/api/photo":
+                req_id = int(qs.get("request_id", [""])[0])
+                kind = qs.get("kind", ["counter"])[0]
+                data_url, _ = db.get_request_photo(req_id, kind)
+                if not data_url:
+                    self._send_json({"error": "Photo not found"}, status=404)
+                    return
+                mime, raw = _decode_and_validate_photo(data_url)
+                self.send_response(200)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cache-Control", "private, max-age=300")
+                self._send_cors_headers()
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+
             if path.startswith("/api/"):
                 self._send_json({"error": f"Unknown API endpoint: {path}"}, status=404)
                 return
 
             rel = "index.html" if path == "/" else path.lstrip("/")
-            target = os.path.normpath(os.path.join(STATIC_DIR, rel))
-            if not target.startswith(STATIC_DIR) or not os.path.isfile(target):
+            target = os.path.realpath(os.path.join(STATIC_DIR, rel))
+            if os.path.commonpath([STATIC_DIR, target]) != STATIC_DIR or not os.path.isfile(target):
                 self._send_json({"error": "Not Found"}, status=404)
                 return
 
@@ -101,12 +188,16 @@ class handler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", ctype or "application/octet-stream")
             self.send_header("Content-Length", str(len(data)))
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(data)
+        except LookupError as exc:
+            self._send_json({"error": str(exc)}, status=404)
         except (ValueError, TypeError) as exc:
             self._send_json({"error": f"Bad request: {exc}"}, status=400)
         except Exception as exc:
-            self._send_json({"error": f"Server error: {exc}"}, status=500)
+            print(f"[SpareSetu GET Error] {exc}", file=sys.stderr)
+            self._send_json({"error": "Internal server error"}, status=500)
 
     def do_POST(self):
         try:
@@ -114,51 +205,62 @@ class handler(BaseHTTPRequestHandler):
             path, _ = self._resolve_path_and_qs()
             try:
                 body = self._read_json()
-            except Exception:
-                self._send_json({"error": "Invalid JSON body"}, status=400)
+            except PayloadTooLargeError as exc:
+                self._send_json({"error": str(exc)}, status=413)
+                return
+            except (ValueError, UnicodeDecodeError) as exc:
+                self._send_json({"error": f"Invalid JSON body: {exc}"}, status=400)
                 return
 
             if path == "/api/parse-messy":
-                raw_text = body.get("raw_text", "")
+                raw_text = str(body.get("raw_text", ""))
                 parsed_items = matcher.parse_messy_inventory(raw_text)
                 self._send_json({"parsed": parsed_items})
                 return
 
             if path == "/api/import-stock":
-                supplier_id = int(body.get("supplier_id", 1))
-                raw_text = body.get("raw_text", "")
-                fulfillment_mode = body.get("fulfillment_mode", "Buy")
-                source_format = body.get("source_format", "Notebook/WhatsApp")
+                supplier_id = int(body.get("supplier_id"))
+                raw_text = str(body.get("raw_text", ""))
+                fulfillment_mode = str(body.get("fulfillment_mode", "Buy"))
+                source_format = str(body.get("source_format", "Notebook/WhatsApp"))
                 parsed_items = matcher.parse_messy_inventory(raw_text)
                 if not parsed_items:
                     self._send_json({"error": "No parts could be detected"}, status=400)
                     return
-                count = db.add_supplier_parts(supplier_id, parsed_items, fulfillment_mode, source_format)
-                self._send_json({"ok": True, "inserted": count, "parsed": parsed_items})
+                stats = db.add_supplier_parts(supplier_id, parsed_items, fulfillment_mode, source_format)
+                self._send_json({"ok": True, **stats, "parsed": parsed_items})
                 return
 
             if path == "/api/requests":
+                part_id = body.get("part_id")
+                if part_id is not None and part_id != "":
+                    part_id = int(part_id)
+                else:
+                    part_id = None
+                raw_photo = body.get("broken_photo_data")
+                if raw_photo is None:
+                    raw_photo = body.get("photo_data", "")
+                safe_broken_photo = _validate_photo_data(raw_photo, required=False)
+
                 req_id = db.create_request(
-                    requester_factory=body.get("requester_factory", "Hingna Packaging Pvt Ltd"),
-                    requester_zone=body.get("requester_zone", "Hingna MIDC"),
-                    part_query=body.get("part_query", ""),
-                    part_id=body.get("part_id"),
-                    supplier_id=body.get("supplier_id"),
-                    mode=body.get("mode", "Buy"),
+                    requester_factory=str(body.get("requester_factory", "Hingna Packaging Pvt Ltd")),
+                    requester_zone=str(body.get("requester_zone", "Hingna MIDC")),
+                    part_query=str(body.get("part_query", "")),
+                    part_id=part_id,
+                    supplier_id=None,  # Derived strictly from DB part record
+                    mode=str(body.get("mode", "Buy")),
                     downtime_cost_hr=int(body.get("downtime_cost_hr", 12000)),
-                    eta_minutes=int(body.get("eta_minutes", 18)),
-                    delivery_option=body.get("delivery_option", "MIDC Runner"),
-                    delivery_fee_inr=int(body.get("delivery_fee_inr", 40)),
-                    unit_price_inr=int(body.get("unit_price_inr", 0)),
+                    delivery_option=str(body.get("delivery_option", "MIDC Runner")),
                     quantity=int(body.get("quantity", 1)),
-                    photo_data=body.get("photo_data", ""),
+                    broken_photo_data=safe_broken_photo,
+                    client_id=str(body.get("client_id", "")).strip()[:64],
                 )
                 self._send_json({"ok": True, "request_id": req_id})
                 return
 
             if path == "/api/requests/status":
                 req_id = int(body.get("request_id"))
-                next_status = body.get("status", "Runner Dispatched")
+                next_status = str(body.get("status", "")).strip()
                 db.advance_request_status(req_id, next_status)
                 self._send_json({"ok": True})
                 return
@@ -171,16 +273,16 @@ class handler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/suppliers":
-                name = (body.get("name") or "").strip()
+                name = str(body.get("name") or "").strip()
                 if not name:
                     self._send_json({"error": "Shop name required"}, status=400)
                     return
                 sid = db.register_supplier(
                     name=name,
-                    zone=body.get("zone", "Hingna MIDC"),
-                    phone=body.get("phone", "+91-98230-00000"),
-                    supplier_type=body.get("supplier_type", "Dealer"),
-                    address=body.get("address", ""),
+                    zone=str(body.get("zone", "Hingna MIDC")),
+                    phone=str(body.get("phone", "+91-98230-00000")),
+                    supplier_type=str(body.get("supplier_type", "Dealer")),
+                    address=str(body.get("address", "")),
                 )
                 self._send_json({"ok": True, "supplier_id": sid})
                 return
@@ -199,29 +301,38 @@ class handler(BaseHTTPRequestHandler):
 
             if path == "/api/requests/photo-verify":
                 req_id = int(body.get("request_id"))
-                db.verify_request_photo(req_id, photo_data=body.get("photo_data", ""))
+                raw_photo = body.get("counter_photo_data")
+                if raw_photo is None:
+                    raw_photo = body.get("photo_data", "")
+                safe_counter_photo = _validate_photo_data(raw_photo, required=True)
+                db.verify_request_photo(req_id, counter_photo_data=safe_counter_photo)
                 self._send_json({"ok": True})
                 return
 
             if path == "/api/broadcast/reply":
                 reply_id = db.add_broadcast_reply(
                     req_id=int(body.get("request_id")),
-                    supplier_name=body.get("supplier_name", "Mahalaxmi Industrial Spares"),
-                    zone=body.get("zone", "Hingna MIDC"),
-                    phone=body.get("phone", "+91-98230-22109"),
-                    offer_mode=body.get("offer_mode", "Buy"),
+                    supplier_name=str(body.get("supplier_name", "Mahalaxmi Industrial Spares")),
+                    zone=str(body.get("zone", "Hingna MIDC")),
+                    phone=str(body.get("phone", "+91-98230-22109")),
+                    offer_mode=str(body.get("offer_mode", "Buy")),
                     price_inr=int(body.get("price_inr", 430)),
                     eta_minutes=int(body.get("eta_minutes", 14)),
-                    note=body.get("note", "Ready at counter for immediate pickup"),
+                    note=str(body.get("note", "Ready at counter for immediate pickup")),
                 )
                 self._send_json({"ok": True, "reply_id": reply_id})
                 return
 
             self._send_json({"error": f"Unknown API endpoint: {path}"}, status=404)
-        except (ValueError, TypeError) as exc:
+        except db.ConflictError as exc:
+            self._send_json({"error": str(exc)}, status=409)
+        except LookupError as exc:
+            self._send_json({"error": str(exc)}, status=404)
+        except (ValueError, TypeError, KeyError, sqlite3.IntegrityError) as exc:
             self._send_json({"error": f"Bad request: {exc}"}, status=400)
         except Exception as exc:
-            self._send_json({"error": f"Server error: {exc}"}, status=500)
+            print(f"[SpareSetu POST Error] {exc}", file=sys.stderr)
+            self._send_json({"error": "Internal server error"}, status=500)
 
 
 def run_server(host: str = "", port: int = 0):

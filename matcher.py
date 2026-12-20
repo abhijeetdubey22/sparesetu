@@ -14,6 +14,12 @@ ZONE_COORDS: Dict[str, Tuple[float, float]] = {
     "Kamptee Road": (21.1865, 79.1190),
 }
 
+DELIVERY_OPTIONS: Dict[str, Dict[str, int]] = {
+    "Bike Boy Pickup": {"fee": 0, "eta_offset": -2, "min_eta": 8},
+    "MIDC Runner": {"fee": 40, "eta_offset": 4, "min_eta": 12},
+    "Shop Delivery": {"fee": 0, "eta_offset": 12, "min_eta": 18},
+}
+
 ABBREV_MAP = {
     "brg": "bearing",
     "brng": "bearing",
@@ -39,7 +45,7 @@ CATEGORY_KEYWORDS = {
     "Bearing": ["bearing", "brg", "skf", "fag", "nbc", "6205", "6206", "6305", "6004", "ucp"],
     "Sensor": ["sensor", "proximity", "prox", "pnp", "npn", "photoelectric", "omron", "sick", "limit switch"],
     "Belt": ["belt", "v-belt", "vbelt", "b-52", "a-48", "timing belt", "fenner", "gates"],
-    "Valve": ["valve", "solenoid", "pneumatic", "festo", "smc", "nrvs", "ball valve", "24v"],
+    "Valve": ["valve", "solenoid", "pneumatic", "festo", "smc", "nrvs", "ball valve"],
     "Electrical": ["contactor", "relay", "mcb", "schneider", "siemens", "l&t", "fuse", "overload"],
 }
 
@@ -50,6 +56,18 @@ PART_EQUIVALENTS = {
     "b-52": ["b52", "17x1320", "b 52"],
     "24v pnp": ["m12 pnp", "e2b-m12", "24vdc proximity"],
 }
+
+_PRICE_NUM_RE = r"(?:\d{1,3}(?:,\d{3})+|\d+)"
+_PRICE_RE = re.compile(
+    rf"(?:^|[\s,\-|;/])(?:rs\.?|inr|₹)\s*({_PRICE_NUM_RE})(?:\.\d+)?(?=$|[\s,\-|;/])"
+    rf"|(?<![\d.,])({_PRICE_NUM_RE})\s*/-(?=$|[\s,\-|;/])",
+    re.I,
+)
+_QTY_RE = re.compile(
+    r"(?:^|[\s,\-|;/])(?:qty[:\s]*)?(\d{1,4})\s*(?:nos\.?|pcs\.?|pc\.?|units?|ea\.?)(?=$|[\s,\-|;/])"
+    r"|(?:^|[\s,\-|;/])x\s*(\d{1,4})(?=$|[\s,\-|;/])",
+    re.I,
+)
 
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -67,8 +85,15 @@ def estimate_eta_minutes(distance_km: float) -> int:
     return max(8, int(round(6 + distance_km * 2.6)))
 
 
+def estimate_delivery_eta(distance_km: float, delivery_option: str) -> int:
+    """Estimate delivery ETA based on road distance and selected delivery mode."""
+    base = estimate_eta_minutes(distance_km)
+    cfg = DELIVERY_OPTIONS.get(delivery_option, DELIVERY_OPTIONS["MIDC Runner"])
+    return max(cfg["min_eta"], base + cfg["eta_offset"])
+
+
 def normalize_text(raw: str) -> str:
-    """Expand common Indian workshop/storekeeper abbreviations."""
+    """Expand common Indian workshop/storekeeper abbreviations for matching."""
     tokens = re.split(r"[\s,/|]+", raw.lower().strip())
     expanded = [ABBREV_MAP.get(t, t) for t in tokens if t]
     return " ".join(expanded)
@@ -76,7 +101,10 @@ def normalize_text(raw: str) -> str:
 
 def extract_part_code(text: str) -> str:
     """Extract likely alphanumeric model/bearing/belt code from messy text."""
-    m = re.search(r"\b([a-z]{0,4}\d{3,5}[a-z0-9\-]{0,5}|[abcv]-\d{2,3}|m\d{1,2}\s*(?:pnp|npn)?|dn\d{2})\b", text.lower())
+    m = re.search(
+        r"\b([a-z]{0,4}\d{3,5}[a-z0-9\-]{0,5}|[abcv]-\d{2,3}|m\d{1,2}\s*(?:pnp|npn)?|dn\d{2})\b",
+        text.lower(),
+    )
     if m:
         return m.group(1).upper().replace(" ", "")
     return ""
@@ -90,9 +118,27 @@ def detect_category(text: str) -> str:
     return "General Spare"
 
 
+def _clean_display_name(raw_part: str) -> str:
+    """Preserve the shopkeeper's original wording without mutating part terms."""
+    cleaned = re.sub(r"[-|,;\t]+", " ", raw_part).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    cleaned = cleaned.strip(" .:/\\")
+    if not cleaned:
+        return ""
+    words = []
+    for w in cleaned.split():
+        if any(c.isdigit() for c in w) and re.match(r"^[A-Za-z0-9\-xX]+$", w):
+            words.append(w.upper() if not re.match(r"^\d+[xX]\d+", w) else w.lower())
+        elif w.lower() in ("skf", "fag", "nbc", "pnp", "npn", "mcb", "dc", "ac", "rs", "ss", "ms"):
+            words.append(w.upper())
+        else:
+            words.append(w.capitalize() if w.islower() else w)
+    return " ".join(words)
+
+
 def parse_messy_inventory(raw_text: str) -> List[Dict]:
     """Parse dirty CSV, Excel tab-paste, or WhatsApp/paper register lines into clean part dicts."""
-    cleaned = raw_text.strip()
+    cleaned = (raw_text or "").strip()
     if not cleaned:
         return []
 
@@ -109,7 +155,7 @@ def parse_messy_inventory(raw_text: str) -> List[Dict]:
         delimiter = "\t" if "\t" in lines[0] else ","
         reader = csv.DictReader(io.StringIO("\n".join(lines)), delimiter=delimiter)
         for row in reader:
-            vals = {str(k).strip().lower(): str(v).strip() for k, v in row.items() if k}
+            vals = {str(k).strip().lower(): str(v).strip() for k, v in row.items() if k and v is not None}
             name = (
                 vals.get("part")
                 or vals.get("part_name")
@@ -126,12 +172,13 @@ def parse_messy_inventory(raw_text: str) -> List[Dict]:
             qty = _parse_int(qty_raw, default=1)
             price = _parse_int(price_raw, default=0)
             norm = normalize_text(name)
+            display_name = _clean_display_name(name) or _title_clean(norm)
             results.append({
                 "raw_name": name,
-                "part_name": _title_clean(norm),
-                "part_code": code,
+                "part_name": display_name,
+                "part_code": code.strip().upper() if code else "",
                 "category": detect_category(norm + " " + code),
-                "quantity": max(1, qty),
+                "quantity": max(0, qty),
                 "price_inr": max(0, price),
                 "aliases": _build_aliases(norm, code),
             })
@@ -142,59 +189,75 @@ def parse_messy_inventory(raw_text: str) -> List[Dict]:
     for ln in lines:
         if ln.lower().startswith(("part,", "item,", "sr,", "sl,")):
             continue
-        # Extract price (e.g., Rs 420, ₹420, 420/-)
+
+        # Extract price (e.g., Rs 1,150, Rs 420, ₹420, ₹0, Rs 5, 420/-)
         price = 0
-        pm = re.search(r"(?:rs\.?|inr|₹)\s*(\d{2,6})|(\d{2,6})\s*/-", ln, re.I)
+        pm = _PRICE_RE.search(ln)
         if pm:
-            price = int(pm.group(1) or pm.group(2))
+            price_token = (pm.group(1) or pm.group(2) or "0").replace(",", "")
+            price = int(price_token)
             ln_wo_price = (ln[:pm.start()] + " " + ln[pm.end():]).strip()
         else:
             ln_wo_price = ln
 
-        # Extract qty (e.g., 4 nos, 4 pcs, x4, qty 4)
+        # Extract qty (e.g., 4 nos, 0 nos, 4 pcs, x4, qty 4)
         qty = 1
-        qm = re.search(r"\b(?:qty[:\s]*)?(\d{1,3})\s*(?:nos|pcs|pc|units?|ea)\b|\bx\s*(\d{1,3})\b", ln_wo_price, re.I)
+        qm = _QTY_RE.search(ln_wo_price)
         if qm:
             qty = int(qm.group(1) or qm.group(2))
             ln_wo_qty = (ln_wo_price[:qm.start()] + " " + ln_wo_price[qm.end():]).strip()
         else:
             ln_wo_qty = ln_wo_price
 
-        # Fallback: handle headerless "6205 bearing, 4, 420" or "6205 bearing 4 420"
+        # Also handle leftover standalone "qty 0" / "qty: 2" without unit
+        if not qm:
+            qm2 = re.search(r"(?:^|[\s,\-|;/])qty[:\s]+(\d{1,4})(?=$|[\s,\-|;/])", ln_wo_qty, re.I)
+            if qm2:
+                qty = int(qm2.group(1))
+                ln_wo_qty = (ln_wo_qty[:qm2.start()] + " " + ln_wo_qty[qm2.end():]).strip()
+                qm = qm2
+
+        # Fallback: handle headerless "6205 bearing, 4, 420" or "6205 bearing 4 1,150"
         if not pm and not qm:
-            tm = re.match(r"^(.+?)[,\s]+(\d{1,3})[,\s]+(\d{2,6})\s*$", ln_wo_qty)
+            tm = re.match(rf"^(.+?)[,\s]+(\d{{1,3}})[,\s]+({_PRICE_NUM_RE})\s*$", ln_wo_qty)
             if tm:
                 ln_wo_qty = tm.group(1).strip()
                 qty = int(tm.group(2))
-                price = int(tm.group(3))
+                price = int(tm.group(3).replace(",", ""))
 
-        # Split remaining delimiters if any trailing bare number is qty or price
-        part_raw = re.sub(r"[-|,;\t]+", " ", ln_wo_qty).strip()
-        part_raw = re.sub(r"\s+", " ", part_raw)
-        if not part_raw:
+        part_display = _clean_display_name(ln_wo_qty)
+        if not part_display:
             continue
-        norm = normalize_text(part_raw)
-        code = extract_part_code(part_raw)
+        norm = normalize_text(part_display)
+        code = extract_part_code(part_display)
         results.append({
             "raw_name": ln,
-            "part_name": _title_clean(norm),
+            "part_name": part_display,
             "part_code": code,
             "category": detect_category(norm + " " + code),
-            "quantity": max(1, qty),
+            "quantity": max(0, qty),
             "price_inr": max(0, price),
             "aliases": _build_aliases(norm, code),
         })
     return results
 
 
-def score_part_match(query: str, part: Dict) -> int:
-    """Return 0–100 match confidence between user query and stored part."""
-    q_norm = normalize_text(query)
-    q_code = extract_part_code(query).lower()
+def match_part_details(query: str, part: Dict) -> Tuple[int, bool]:
+    """Return (0–100 confidence, is_substitute) where is_substitute is True only on alias/dimension equivalence."""
+    q_raw = (query or "").strip()
+    if not q_raw:
+        return 100, False
+
+    q_norm = normalize_text(q_raw)
+    q_code = extract_part_code(q_raw).lower()
+    p_code = (part.get("part_code") or "").lower().replace(" ", "")
     haystack = f"{part['part_name']} {part['part_code']} {part.get('aliases', '')} {part['category']}".lower()
     hay_norm = normalize_text(haystack)
 
     score = 0
+    is_substitute = False
+
+    exact_code_hit = bool(q_code and p_code and (q_code == p_code or q_code in p_code))
     if q_code and q_code in hay_norm.replace(" ", ""):
         score = max(score, 96)
     if q_norm and q_norm in hay_norm:
@@ -202,9 +265,15 @@ def score_part_match(query: str, part: Dict) -> int:
 
     # Check known industrial dimension/spec equivalents
     for base, eqs in PART_EQUIVALENTS.items():
-        if base in q_norm or any(e in q_norm for e in eqs):
-            if base in hay_norm or any(e in hay_norm for e in eqs):
-                score = max(score, 91)
+        q_has_base = bool(re.search(rf"\b{re.escape(base)}\b", q_norm))
+        q_matched_eq = [e for e in eqs if e in q_norm]
+        p_has_equiv = bool(re.search(rf"\b{re.escape(base)}\b", hay_norm)) or any(e in hay_norm for e in eqs)
+        if (q_has_base or q_matched_eq) and p_has_equiv:
+            score = max(score, 91)
+            # Mark as substitute only when a specific dimension/equivalent alias matched
+            # (e.g., "25x52x15" -> "6205-2Z", or "6205-2rs" -> "6205-2Z"), not exact code or generic word.
+            if not exact_code_hit and (q_matched_eq or (q_code and p_code and q_code != p_code)):
+                is_substitute = True
 
     q_tokens = [t for t in q_norm.split() if len(t) >= 2]
     if q_tokens:
@@ -213,11 +282,18 @@ def score_part_match(query: str, part: Dict) -> int:
         score = max(score, token_score)
 
     seq = int(round(SequenceMatcher(None, q_norm, normalize_text(part["part_name"])).ratio() * 80))
-    return min(100, max(score, seq))
+    return min(100, max(score, seq)), is_substitute
+
+
+def score_part_match(query: str, part: Dict) -> int:
+    """Return 0–100 match confidence between user query and stored part."""
+    score, _ = match_part_details(query, part)
+    return score
 
 
 def _parse_int(val: str, default: int = 0) -> int:
-    m = re.search(r"\d+", str(val))
+    cleaned = str(val).replace(",", "")
+    m = re.search(r"\d+", cleaned)
     return int(m.group(0)) if m else default
 
 
@@ -235,7 +311,7 @@ def _title_clean(norm: str) -> str:
 
 def _build_aliases(norm: str, code: str) -> str:
     aliases = [norm]
-    c_low = code.lower()
+    c_low = (code or "").lower()
     for base, eqs in PART_EQUIVALENTS.items():
         if base in c_low or base in norm:
             aliases.extend(eqs)

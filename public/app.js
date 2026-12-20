@@ -1,15 +1,50 @@
 const $ = (id) => document.getElementById(id);
 
+function safeGet(key) {
+  try { return window.localStorage.getItem(key); } catch { return null; }
+}
+function safeSet(key, val) {
+  try { window.localStorage.setItem(key, val); } catch { /* ignore private mode */ }
+}
+
+function getOrCreateClientId() {
+  let cid = safeGet("sparesetu_client_id");
+  if (!cid) {
+    cid = (window.crypto && crypto.randomUUID)
+      ? crypto.randomUUID().slice(0, 16)
+      : `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    safeSet("sparesetu_client_id", cid);
+  }
+  return cid;
+}
+
+const CLIENT_ID = getOrCreateClientId();
+const DELIVERY_FEES = { "Bike Boy Pickup": 0, "MIDC Runner": 40, "Shop Delivery": 0 };
+
 let currentLang = "en";
 let nightShift = false;
+let nightShiftManual = false;
 let pendingOrder = null;
 let selectedQuickCat = "Bearing";
 let currentFactoryStep = 1;
+let currentScreen = "welcome";
 let brokenPhotoData = "";
 let lastPassText = "";
 let cachedSuppliers = {};
 let cachedRequests = {};
 let cachedParts = {};
+let toastTimer = null;
+
+const STATUS_LABELS = {
+  "Waiting Shop Confirmation": ["Waiting Shop Confirmation", "दुकान की पुष्टि बाकी"],
+  "Broadcast Sent": ["Broadcast Sent", "सभी दुकानों को भेजा गया"],
+  "Offer Received": ["Offer Received", "कीमत ऑफर मिला"],
+  "Packing Now": ["Packing Now", "पैक हो रहा है"],
+  "Runner Dispatched": ["Runner Dispatched", "रास्ते में है"],
+  "Delivered": ["Delivered", "गेट पर पहुंचा"],
+  "Declined": ["Declined by Shop", "दुकान में उपलब्ध नहीं"],
+  "Cancelled": ["Cancelled", "रद्द किया गया"],
+};
 
 const I18N = {
   en: {
@@ -25,7 +60,7 @@ const I18N = {
     trust1S: "No complex software needed",
     trust2T: "24×7 Night-Shift Ready",
     trust2S: "Borrow from nearby open factories",
-    trust3T: "~18 Min MIDC Delivery",
+    trust3T: "Distance-Based MIDC ETA",
     trust3S: "Bike boy, Runner or Shop delivery",
     judgeBtn: "View Impact, Hingna→MIHAN Scale & Messy-Data Demo (For Judges) →",
     backBtn: "← Back",
@@ -48,17 +83,18 @@ const I18N = {
     attachBrokenPhoto: "Attach Broken Part Photo (Optional)",
     findBtn: "See Shops & Prices →",
     viewMyOrdersBtn: "View My Active Orders",
-    step2Sub: "Check ₹ Cost and Delivery Time, then tap Order.",
+    step2Sub: "Check ₹ Cost and Distance-Based ETA, then tap Order.",
     searchGoBtn: "Search",
     yourFactoryLbl: "Your Factory",
-    runnerRadius: "~8–22 min runner radius",
+    runnerRadius: "Ranked by Match, ETA & Cost",
     nearestStockLbl: "Nearest Stock",
     cantFindTitle: "Part not here? Ask all nearby shops",
     cantFindSub: "Nearby shops will reply with Price & Delivery Time.",
     askAllBtn: "Ask All Shops",
     myOrdersTitle: "My Orders & Gate Pass",
+    myOrdersScopeNote: "Showing orders placed from this device only. Updates automatically.",
     newPartBtn: "+ Need Another Part",
-    earnedToday: "Today's Sales:",
+    earnedToday: "Today's Sales (IST):",
     yourShopLbl: "Active Shop / Store",
     regShopBtn: "+ Register New Shop",
     newShopNameLbl: "New Shop / Factory Name",
@@ -69,34 +105,34 @@ const I18N = {
     shopTabAdd: "2. Add & Edit My Parts",
     incomingOrdersTitle: "Orders For Your Shop",
     refreshBtn: "Refresh",
-    shopOrderGuide: "Tap Listen to hear the order. Attach a counter photo & tap YES to pack.",
+    shopOrderGuide: "Tap Listen to hear the order. Confirm packing, decline if out of stock, or upload a counter photo.",
     sellTitle: "Add Any Part to Sell (2 Quick Steps)",
     step2CatLbl: "Step 1: What kind of part is it?",
     partNumLbl: "Step 2: Type ANY Part Name or Number",
     qtyLbl: "How many?",
     priceLbl: "Price (₹)",
-    sellModeLbl: "Sharing Type",
+    sellModeLbl: "Type",
     orderQtyLbl: "How many pieces do you need?",
     putOnSaleBtn: "Put on Sale Now ✓",
     notebookToggle: "Have many parts in a Notebook or WhatsApp? Paste here",
     uploadFileBtn: "Upload File",
     addNotebookBtn: "Add All Parts",
     myShelfTitle: "My Listed Parts (Tap − / + to Update Stock)",
-    jSavedLbl: "Downtime Saved",
+    jSavedLbl: "Est. Downtime Saved",
+    jSavedNote: "est. rate × 6 hrs",
     jEtaLbl: "Avg Pickup Time",
     jPartsLbl: "Active Local Parts",
-    jNodesLbl: "Verified Nodes",
+    jNodesLbl: "Active Shops",
     jScaleTitle: "Start Small → Grow (Nagpur Industrial Rollout)",
-    jScaleSub: "Live node distribution across Vidarbha industrial zones from SQLite:",
+    jScaleSub: "Live node distribution across Vidarbha industrial zones from SQLite (seeded demo + self-registered):",
     jParseTitle: "Imperfect-Data Normalizer (Paper / WhatsApp / Excel)",
-    jParseSub: "Test how SpareSetu turns unstructured shopkeeper notes into searchable, alias-matched inventory:",
+    jParseSub: "Test how SpareSetu keeps shopkeeper wording readable while normalizing aliases for search:",
     jRunParseBtn: "Run Messy-Data Parser",
+    jAllOrdersTitle: "All Demo Orders (Cluster Overview)",
+    jAllOrdersSub: "Read-only overview across all factories for judges (individual phones only manage their own orders):",
     modalDelivTitle: "Choose Delivery & Time",
-    deliv1T: "My Bike Boy Pickup (Est. ~8 mins · No delivery fee)",
     deliv1S: "Shop packs it now; your boy picks up at counter.",
-    deliv2T: "Send Local Runner (~18 mins · ₹40 fee)",
     deliv2S: "Runner brings it to your factory gate.",
-    deliv3T: "Shopkeeper Delivery (~28 mins)",
     deliv3S: "Pay Cash / UPI at factory gate.",
     cancelBtn: "Cancel",
     confirmOrderBtn: "Confirm Order",
@@ -117,7 +153,7 @@ const I18N = {
     trust1S: "किसी कठिन सॉफ्टवेयर की जरूरत नहीं",
     trust2T: "24×7 नाइट शिफ्ट सपोर्ट",
     trust2S: "रात में पास की फैक्ट्री से उधार लें",
-    trust3T: "~18 मिनट में MIDC डिलीवरी",
+    trust3T: "दूरी के हिसाब से MIDC समय",
     trust3S: "बाइक बॉय, रनर या दुकान डिलीवरी",
     judgeBtn: "प्रभाव, हिंगना→MIHAN विस्तार और मेसी-डेटा डेमो देखें (जज के लिए) →",
     backBtn: "← वापस",
@@ -140,17 +176,18 @@ const I18N = {
     attachBrokenPhoto: "टूटे पार्ट की फोटो लगाएं (वैकल्पिक)",
     findBtn: "दुकान और कीमत देखें →",
     viewMyOrdersBtn: "मेरे ऑर्डर देखें",
-    step2Sub: "₹ कीमत और डिलीवरी समय देखें, फिर ऑर्डर दबाएं।",
+    step2Sub: "₹ कीमत और दूरी के हिसाब से डिलीवरी समय देखें, फिर ऑर्डर दबाएं।",
     searchGoBtn: "खोजें",
     yourFactoryLbl: "आपकी फैक्ट्री",
-    runnerRadius: "~8–22 मिनट डिलीवरी दायरा",
+    runnerRadius: "मैच, समय और कीमत के क्रम में",
     nearestStockLbl: "सबसे पास स्टॉक",
     cantFindTitle: "पार्ट नहीं मिला? पास की सभी दुकानों से पूछें",
     cantFindSub: "पास की दुकानें कीमत और डिलीवरी समय बताएंगी।",
     askAllBtn: "सभी दुकानों से पूछें",
     myOrdersTitle: "मेरे ऑर्डर और गेट पास",
+    myOrdersScopeNote: "केवल इस फोन/ब्राउज़र से किए गए ऑर्डर दिख रहे हैं। अपने आप अपडेट होते हैं।",
     newPartBtn: "+ नया पार्ट खोजें",
-    earnedToday: "आज की बिक्री:",
+    earnedToday: "आज की बिक्री (IST):",
     yourShopLbl: "आपकी सक्रिय दुकान",
     regShopBtn: "+ नई दुकान जोड़ें",
     newShopNameLbl: "नई दुकान / फैक्ट्री का नाम",
@@ -161,7 +198,7 @@ const I18N = {
     shopTabAdd: "2. पार्ट जोड़ें और बदलें",
     incomingOrdersTitle: "आपकी दुकान के ऑर्डर",
     refreshBtn: "रिफ्रेश",
-    shopOrderGuide: "ऑर्डर सुनने के लिए 'सुनें' दबाएं। काउंटर फोटो भेजें और हाँ दबाएं।",
+    shopOrderGuide: "ऑर्डर सुनने के लिए 'सुनें' दबाएं। पैक करने की पुष्टि करें, स्टॉक न हो तो मना करें, या काउंटर फोटो भेजें।",
     sellTitle: "बेचने के लिए कोई भी पार्ट जोड़ें (2 आसान स्टेप)",
     step2CatLbl: "स्टेप 1: पार्ट किस तरह का है?",
     partNumLbl: "स्टेप 2: कोई भी पार्ट नाम या नंबर लिखें",
@@ -174,21 +211,21 @@ const I18N = {
     uploadFileBtn: "फाइल चुनें",
     addNotebookBtn: "सभी पार्ट जोड़ें",
     myShelfTitle: "मेरा स्टॉक (मात्रा बदलने के लिए − / + दबाएं)",
-    jSavedLbl: "बचाया गया नुकसान",
+    jSavedLbl: "अनुमानित बचाया नुकसान",
+    jSavedNote: "अनुमान: दर × 6 घंटे",
     jEtaLbl: "औसत डिलीवरी समय",
     jPartsLbl: "सक्रिय पार्ट्स",
-    jNodesLbl: "वेरिफाइड दुकानें",
+    jNodesLbl: "सक्रिय दुकानें",
     jScaleTitle: "छोटी शुरुआत → बड़ा विस्तार (नागपुर औद्योगिक रोलआउट)",
-    jScaleSub: "SQLite से लाइव दुकान और फैक्ट्री नेटवर्क:",
+    jScaleSub: "SQLite से लाइव दुकान और फैक्ट्री नेटवर्क (डेमो + नई रजिस्टर):",
     jParseTitle: "कच्चे डेटा नॉर्मलाइज़र (कॉपी / व्हाट्सएप / एक्सेल)",
-    jParseSub: "देखें कि SpareSetu बिना फॉर्मेट वाले नोट्स को कैसे साफ लिस्ट में बदलता है:",
+    jParseSub: "देखें कि SpareSetu दुकानदार के असली शब्द रखते हुए खोज के लिए एलियस कैसे बनाता है:",
     jRunParseBtn: "पार्सर चलाएं",
+    jAllOrdersTitle: "सभी डेमो ऑर्डर (क्लस्टर अवलोकन)",
+    jAllOrdersSub: "जजों के लिए सभी फैक्ट्रियों का रीड-ओनली विवरण:",
     modalDelivTitle: "डिलीवरी और समय चुनें",
-    deliv1T: "मेरा बाइक बॉय ले आएगा (लगभग 8 मिनट · कोई डिलीवरी शुल्क नहीं)",
     deliv1S: "दुकान अभी पैक करेगी; आपका लड़का काउंटर से लेगा।",
-    deliv2T: "लोकल रनर भेजें (~18 मिनट · ₹40 शुल्क)",
     deliv2S: "रनर आपके फैक्ट्री गेट तक पहुंचाएगा।",
-    deliv3T: "दुकानदार डिलीवरी (~28 मिनट)",
     deliv3S: "गेट पर कैश / UPI से भुगतान करें।",
     cancelBtn: "रद्द करें",
     confirmOrderBtn: "ऑर्डर पक्का करें",
@@ -199,6 +236,10 @@ const I18N = {
 };
 
 const T = (en, hi) => (currentLang === "hi" ? hi : en);
+const statusLabel = (s) => {
+  const pair = STATUS_LABELS[s];
+  return pair ? T(pair[0], pair[1]) : s;
+};
 
 function esc(val) {
   return String(val ?? "")
@@ -209,20 +250,45 @@ function esc(val) {
     .replace(/'/g, "&#39;");
 }
 
+function showToast(msg, isError = false) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.classList.toggle("error", isError);
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 3400);
+}
+
+async function apiFetch(url, options = {}) {
+  try {
+    const res = await fetch(url, options);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast(data.error || T("Request failed. Please try again.", "अनुरोध विफल हुआ। फिर से कोशिश करें।"), true);
+      return { ok: false, status: res.status, data };
+    }
+    return { ok: true, status: res.status, data };
+  } catch {
+    showToast(T("Network error. Check connection and try again.", "नेटवर्क समस्या। कनेक्शन जांचें और फिर कोशिश करें।"), true);
+    return { ok: false, status: 0, data: {} };
+  }
+}
+
 function resizeImageFile(file, maxSide = 480) {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read image"));
     reader.onload = () => {
       const img = new Image();
+      img.onerror = () => reject(new Error("Unsupported image format"));
       img.onload = () => {
         const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
         const c = document.createElement("canvas");
-        c.width = Math.round(img.width * scale);
-        c.height = Math.round(img.height * scale);
+        c.width = Math.max(1, Math.round(img.width * scale));
+        c.height = Math.max(1, Math.round(img.height * scale));
         c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
         resolve(c.toDataURL("image/jpeg", 0.78));
       };
-      img.onerror = () => resolve(reader.result);
       img.src = reader.result;
     };
     reader.readAsDataURL(file);
@@ -230,18 +296,16 @@ function resizeImageFile(file, maxSide = 480) {
 }
 
 function applyLanguage() {
+  document.documentElement.lang = currentLang;
   const d = I18N[currentLang];
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     if (d[el.dataset.i18n]) el.textContent = d[el.dataset.i18n];
   });
-  $("btnNightShift").textContent = nightShift ? T("Night Shift (Shops Closed)", "नाइट शिफ्ट (24×7)") : T("Day Shift", "डे शिफ्ट");
-}
-
-function showToast(msg) {
-  const t = $("toast");
-  t.textContent = msg;
-  t.classList.add("show");
-  setTimeout(() => t.classList.remove("show"), 3200);
+  $("btnNightShift").textContent = nightShift
+    ? T("Night Shift (24×7 · Manual)", "नाइट शिफ्ट (24×7 · मैनुअल)")
+    : T("Day Shift (Manual Toggle)", "डे शिफ्ट (मैनुअल बदलें)");
+  $("btnNightShift").classList.toggle("night", nightShift);
+  if (pendingOrder) updateModalLabelsAndTotal();
 }
 
 window.speakText = (text) => {
@@ -253,6 +317,7 @@ window.speakText = (text) => {
 };
 
 function showScreen(name) {
+  currentScreen = name;
   document.querySelectorAll(".screen").forEach((s) => s.classList.remove("active"));
   $(`screen-${name}`).classList.add("active");
 }
@@ -266,10 +331,10 @@ function setFactoryStep(step) {
   if (step === 3) loadDashboard();
 }
 
-// Persist Factory Name
-const savedFname = localStorage.getItem("sparesetu_factory_name");
+// Persist Factory Name safely
+const savedFname = safeGet("sparesetu_factory_name");
 if (savedFname) $("factoryNameInput").value = savedFname;
-$("factoryNameInput").addEventListener("change", () => localStorage.setItem("sparesetu_factory_name", $("factoryNameInput").value.trim()));
+$("factoryNameInput").addEventListener("change", () => safeSet("sparesetu_factory_name", $("factoryNameInput").value.trim()));
 
 $("btnHome").addEventListener("click", () => showScreen("welcome"));
 $("pickFactory").addEventListener("click", () => { showScreen("factory"); setFactoryStep(1); });
@@ -292,8 +357,8 @@ $("btnLang").addEventListener("click", () => {
 });
 
 $("btnNightShift").addEventListener("click", () => {
+  nightShiftManual = true;
   nightShift = !nightShift;
-  $("btnNightShift").classList.toggle("night", nightShift);
   applyLanguage();
   runSearch();
 });
@@ -302,10 +367,14 @@ $("btnNightShift").addEventListener("click", () => {
 $("brokenPhotoInput").addEventListener("change", async (e) => {
   const file = e.target.files[0];
   if (!file) return;
-  brokenPhotoData = await resizeImageFile(file, 480);
-  $("brokenPhotoPreview").src = brokenPhotoData;
-  $("brokenPhotoPreview").classList.remove("hidden");
-  showToast(T("Photo attached!", "फोटो जुड़ गई!"));
+  try {
+    brokenPhotoData = await resizeImageFile(file, 480);
+    $("brokenPhotoPreview").src = brokenPhotoData;
+    $("brokenPhotoPreview").classList.remove("hidden");
+    showToast(T("Broken part photo attached!", "टूटे पार्ट की फोटो जुड़ गई!"));
+  } catch {
+    showToast(T("Please choose a valid JPEG/PNG/WebP image.", "कृपया सही JPEG/PNG/WebP फोटो चुनें।"), true);
+  }
 });
 
 // Voice Mic
@@ -347,17 +416,31 @@ $("step2SearchInput").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { $("searchQuery").value = $("step2SearchInput").value; runSearch(); }
 });
 
+function formatReliability(item) {
+  const tot = Number(item.total_orders ?? 0);
+  const ok = Number(item.trust_deliveries ?? 0);
+  if (tot <= 0) return T("New", "नया");
+  return `★ ${ok}/${tot} ${T("On-Time", "समय पर")}`;
+}
+
 async function runSearch() {
   const q = $("searchQuery").value.trim();
   $("step2SearchInput").value = q;
   const zone = $("zoneSelect").value;
   $("step2Heading").textContent = q ? T(`Shops with "${q}"`, `"${q}" वाली दुकानें`) : T(`All Nearby Parts (${zone})`, `पास के सभी पार्ट (${zone})`);
   $("rvOrigin").textContent = zone;
-  const res = await fetch(`/api/search?q=${encodeURIComponent(q)}&zone=${encodeURIComponent(zone)}&night=${nightShift ? "1" : "0"}`);
-  const data = await res.json();
+  const { ok, data } = await apiFetch(`/api/search?q=${encodeURIComponent(q)}&zone=${encodeURIComponent(zone)}&night=${nightShift ? "1" : "0"}`);
+  if (!ok) return;
+  if (!nightShiftManual && typeof data.ist_hour === "number") {
+    nightShift = data.ist_hour >= 20 || data.ist_hour < 8;
+    applyLanguage();
+  }
   const items = data.results || [];
   const hrLoss = Number($("downtimeRate").value) || 12000;
-  $("rvCount").textContent = T(`${items.length} Match${items.length === 1 ? "" : "es"} · Est. Save ₹${(hrLoss * 6).toLocaleString("en-IN")}`, `${items.length} दुकान · बचत ₹${(hrLoss * 6).toLocaleString("en-IN")}`);
+  $("rvCount").textContent = T(
+    `${items.length} Match${items.length === 1 ? "" : "es"} · Est. Save ₹${(hrLoss * 6).toLocaleString("en-IN")}`,
+    `${items.length} दुकान · अनुमानित बचत ₹${(hrLoss * 6).toLocaleString("en-IN")}`
+  );
   renderResults(items);
 }
 
@@ -374,8 +457,7 @@ function renderResults(items) {
     const priceTxt = isBorrow ? T("₹0 (Borrow)", "₹0 (उधार)") : `₹${item.price_inr}`;
     const timeTxt = isClosed ? T("Closed Now", "अभी बंद") : `Est. ~${item.eta_minutes} ${T("mins", "मिनट")}`;
     const freshTxt = item.freshness_label || T("Confirm first", "पुष्टि करें");
-    const relOk = item.trust_deliveries || 12;
-    const relTot = item.total_orders || relOk;
+    const relTxt = formatReliability(item);
     return `
       <article class="part-card ${isClosed ? "closed-shop" : ""}">
         <div class="part-top">
@@ -384,12 +466,13 @@ function renderResults(items) {
               ${isClosed ? T("Closed (Night)", "रात में बंद") : (isBorrow ? T("24×7 Borrow & Return", "24×7 उधार और वापसी") : T("Buy Now", "खरीदें"))}
             </span>
             <span class="badge open">${esc(freshTxt)}</span>
+            ${item.verified ? "" : `<span class="badge unverified">${T("Unverified", "सत्यापन बाकी")}</span>`}
             ${item.is_substitute ? `<span class="badge sub">${T("Same-Size Substitute", "समान साइज विकल्प")}</span>` : ""}
           </div>
           <button class="speak-btn" type="button" onclick="speakPart(${item.id})">${T("Listen", "सुनें")}</button>
         </div>
         <h3 class="part-title">${esc(item.part_name)}</h3>
-        <div class="part-meta"><strong>${esc(item.supplier_name)}</strong> · ★ ${relOk}/${relTot} ${T("On-Time (Demo)", "समय पर")} · ${item.distance_km} km · ${T("Qty", "मात्रा")}: ${item.quantity}</div>
+        <div class="part-meta"><strong>${esc(item.supplier_name)}</strong> · ${esc(relTxt)} · ${item.distance_km} km · ${T("Qty", "मात्रा")}: ${item.quantity}</div>
         <div class="price-time-hero">
           <div class="pt-cell"><small>${T("Cost", "कीमत")}</small><strong>${priceTxt}</strong></div>
           <div class="pt-cell"><small>${T("Delivery Time", "डिलीवरी समय")}</small><strong>${timeTxt}</strong></div>
@@ -418,61 +501,80 @@ window.speakPart = (id) => {
 window.openOrderById = (id) => {
   const item = cachedParts[id];
   if (!item) return;
-  openOrderModal(item.id, item.supplier_id, item.fulfillment_mode, item.price_inr, item.quantity, item.part_name, item.supplier_name);
-};
-
-window.openOrderModal = (partId, supplierId, mode, price, maxQty, partName, supplierName) => {
-  pendingOrder = { partId, supplierId, mode, price, maxQty, partName, supplierName };
+  pendingOrder = {
+    partId: item.id,
+    supplierId: item.supplier_id,
+    mode: item.fulfillment_mode,
+    price: item.price_inr,
+    maxQty: item.quantity,
+    partName: item.part_name,
+    supplierName: item.supplier_name,
+    distanceKm: item.distance_km,
+    deliveryEtas: item.delivery_etas || { "Bike Boy Pickup": item.eta_minutes, "MIDC Runner": item.eta_minutes + 4, "Shop Delivery": item.eta_minutes + 12 },
+  };
   $("orderQtyInput").value = "1";
-  $("orderQtyInput").max = String(Math.max(1, maxQty || 1));
-  $("modalPartInfo").textContent = `${partName} — ${supplierName} (${T("Max", "अधिकतम")}: ${maxQty})`;
-  updateModalTotal();
+  $("orderQtyInput").max = String(Math.max(1, item.quantity || 1));
+  $("modalPartInfo").textContent = `${item.part_name} — ${item.supplier_name} (${item.distance_km} km · ${T("Max", "अधिकतम")}: ${item.quantity})`;
+  updateModalLabelsAndTotal();
   $("orderModal").classList.remove("hidden");
 };
 
-function updateModalTotal() {
+function updateModalLabelsAndTotal() {
   if (!pendingOrder) return;
-  const c = document.querySelector("input[name='delivOpt']:checked").value.split("|");
-  const fee = Number(c[1]);
+  const etas = pendingOrder.deliveryEtas || {};
+  $("deliv1Title").textContent = T(
+    `My Bike Boy Pickup (Est. ~${etas["Bike Boy Pickup"] ?? 8} mins · No delivery fee)`,
+    `मेरा बाइक बॉय ले आएगा (लगभग ${etas["Bike Boy Pickup"] ?? 8} मिनट · कोई शुल्क नहीं)`
+  );
+  $("deliv2Title").textContent = T(
+    `Send Local Runner (Est. ~${etas["MIDC Runner"] ?? 14} mins · ₹40 fee)`,
+    `लोकल रनर भेजें (लगभग ${etas["MIDC Runner"] ?? 14} मिनट · ₹40 शुल्क)`
+  );
+  $("deliv3Title").textContent = T(
+    `Shopkeeper Delivery (Est. ~${etas["Shop Delivery"] ?? 20} mins · No extra fee)`,
+    `दुकानदार डिलीवरी (लगभग ${etas["Shop Delivery"] ?? 20} मिनट · कोई अतिरिक्त शुल्क नहीं)`
+  );
+  const opt = document.querySelector("input[name='delivOpt']:checked").value;
+  const fee = DELIVERY_FEES[opt] ?? 0;
   const qty = Math.max(1, Math.min(pendingOrder.maxQty || 1, Number($("orderQtyInput").value) || 1));
   $("orderQtyInput").value = String(qty);
   const sub = pendingOrder.price * qty;
   $("modalTotalLine").textContent = pendingOrder.mode === "Borrow & Replace"
-    ? T(`Borrow Pledge (${qty} pc): ₹0 part + ₹${fee} delivery (Return in 48 hrs)`, `उधार (${qty} पीस): ₹0 + ₹${fee} डिलीवरी (48 घंटे में वापसी)`)
+    ? T(`Borrow Pledge (${qty} pc): ₹0 part + ₹${fee} delivery (Return in 48 hrs IST)`, `उधार (${qty} पीस): ₹0 + ₹${fee} डिलीवरी (48 घंटे में वापसी)`)
     : T(`Total (${qty} pc): ₹${sub} + ₹${fee} delivery = ₹${sub + fee} (Pay at Gate)`, `कुल (${qty} पीस): ₹${sub} + ₹${fee} = ₹${sub + fee} (गेट पर भुगतान)`);
 }
-$("orderQtyInput").addEventListener("input", updateModalTotal);
-document.querySelectorAll("input[name='delivOpt']").forEach((r) => r.addEventListener("change", updateModalTotal));
+$("orderQtyInput").addEventListener("input", updateModalLabelsAndTotal);
+document.querySelectorAll("input[name='delivOpt']").forEach((r) => r.addEventListener("change", updateModalLabelsAndTotal));
 $("btnCancelOrder").addEventListener("click", () => $("orderModal").classList.add("hidden"));
 
 $("btnConfirmOrder").addEventListener("click", async () => {
   if (!pendingOrder) return;
-  const c = document.querySelector("input[name='delivOpt']:checked").value.split("|");
+  const opt = document.querySelector("input[name='delivOpt']:checked").value;
+  const eta = pendingOrder.deliveryEtas?.[opt] ?? 18;
   const zone = $("zoneSelect").value;
   const fname = $("factoryNameInput").value.trim() || `Factory (${zone})`;
   const qty = Math.max(1, Number($("orderQtyInput").value) || 1);
-  const res = await fetch("/api/requests", {
+  const { ok } = await apiFetch("/api/requests", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
+      client_id: CLIENT_ID,
       requester_factory: `${fname} (${zone})`,
       requester_zone: zone,
       part_query: pendingOrder.partName,
       part_id: pendingOrder.partId,
-      supplier_id: pendingOrder.supplierId,
       mode: pendingOrder.mode,
-      delivery_option: c[0],
-      delivery_fee_inr: Number(c[1]),
-      eta_minutes: Number(c[2]),
-      unit_price_inr: pendingOrder.price,
+      delivery_option: opt,
       quantity: qty,
       downtime_cost_hr: Number($("downtimeRate").value) || 12000,
-      photo_data: brokenPhotoData,
+      broken_photo_data: brokenPhotoData,
     }),
   });
   $("orderModal").classList.add("hidden");
-  if (res.ok) {
-    showToast(T(`Order placed! Arrives in ~${c[2]} mins.`, `ऑर्डर हो गया! ~${c[2]} मिनट में आएगा।`));
+  if (ok) {
+    brokenPhotoData = "";
+    $("brokenPhotoPreview").classList.add("hidden");
+    showToast(T(`Order placed! Est. ~${eta} mins.`, `ऑर्डर हो गया! लगभग ${eta} मिनट में आएगा।`));
     setFactoryStep(3);
   }
 });
@@ -481,21 +583,22 @@ $("btnBroadcast").addEventListener("click", async () => {
   const q = $("searchQuery").value.trim() || "Urgent Spare Part Needed";
   const zone = $("zoneSelect").value;
   const fname = $("factoryNameInput").value.trim() || `Factory (${zone})`;
-  const res = await fetch("/api/requests", {
+  const { ok } = await apiFetch("/api/requests", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
+      client_id: CLIENT_ID,
       requester_factory: `${fname} (${zone})`,
       requester_zone: zone,
       part_query: q,
       part_id: null,
-      supplier_id: null,
       mode: "Urgent Broadcast",
-      eta_minutes: 15,
-      photo_data: brokenPhotoData,
+      broken_photo_data: brokenPhotoData,
     }),
   });
-  if (res.ok) {
+  if (ok) {
+    brokenPhotoData = "";
+    $("brokenPhotoPreview").classList.add("hidden");
     showToast(T("Asked all nearby shops! Opening tracker...", "सभी दुकानों से पूछा गया!"));
     setFactoryStep(3);
   }
@@ -524,18 +627,21 @@ $("qtyPlus").addEventListener("click", () => { $("quickQty").value = Number($("q
 
 $("btnQuickSell").addEventListener("click", async () => {
   const code = $("quickPartCode").value.trim();
-  if (!code) { showToast(T("Type any part name or number first.", "पहले पार्ट का नाम लिखें।")); return; }
-  const qty = Number($("quickQty").value) || 1;
-  const price = Number($("quickPrice").value) || 0;
+  if (!code) { showToast(T("Type any part name or number first.", "पहले पार्ट का नाम लिखें।"), true); return; }
+  const qty = Math.max(0, Number($("quickQty").value) || 1);
+  const price = Math.max(0, Number($("quickPrice").value) || 0);
   const suffix = selectedQuickCat === "General Spare" ? "" : ` ${selectedQuickCat}`;
-  const res = await fetch("/api/import-stock", {
+  const { ok, data } = await apiFetch("/api/import-stock", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ supplier_id: $("shopSelect").value, raw_text: `${code}${suffix} ${qty} nos Rs ${price}`, fulfillment_mode: $("quickMode").value }),
+    body: JSON.stringify({ supplier_id: Number($("shopSelect").value), raw_text: `${code}${suffix} ${qty} nos Rs ${price}`, fulfillment_mode: $("quickMode").value }),
   });
-  if (res.ok) {
+  if (ok) {
     $("quickPartCode").value = "";
-    showToast(T("Part is live for nearby factories!", "पार्ट बिक्री के लिए लाइव हो गया!"));
+    const msg = data.updated > 0 && data.inserted === 0
+      ? T("Existing part stock & price updated!", "मौजूदा पार्ट का स्टॉक और कीमत अपडेट हुई!")
+      : T("Part is live for nearby factories!", "पार्ट बिक्री के लिए लाइव हो गया!");
+    showToast(msg);
     loadDashboard();
   }
 });
@@ -547,41 +653,59 @@ $("csvFile").addEventListener("change", async (e) => {
 $("btnSaveNotebook").addEventListener("click", async () => {
   const raw = $("messyInput").value.trim();
   if (!raw) return;
-  const res = await fetch("/api/import-stock", {
+  const { ok, data } = await apiFetch("/api/import-stock", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ supplier_id: $("shopSelect").value, raw_text: raw, fulfillment_mode: "Buy" }),
+    body: JSON.stringify({ supplier_id: Number($("shopSelect").value), raw_text: raw, fulfillment_mode: "Buy" }),
   });
-  const data = await res.json();
-  if (res.ok) {
+  if (ok) {
     $("messyInput").value = "";
-    showToast(T(`Added ${data.inserted} parts!`, `${data.inserted} पार्ट जुड़ गए!`));
+    showToast(T(`Added ${data.inserted}, updated ${data.updated} parts!`, `${data.inserted} नए, ${data.updated} अपडेट हुए!`));
     loadDashboard();
   }
 });
 
+function renderPhotoPair(r) {
+  if (!r.has_broken_photo && !r.has_counter_photo) return "";
+  return `<div class="photo-pair">
+    ${r.has_broken_photo ? `<div class="photo-box"><small>${T("Factory Broken Part", "टूटा पार्ट (फैक्ट्री)")}</small><img src="/api/photo?request_id=${r.id}&kind=broken" class="order-photo" alt="Broken part photo" /></div>` : ""}
+    ${r.has_counter_photo ? `<div class="photo-box"><small>${T("Counter Photo (Manual Check)", "काउंटर फोटो (जांचें)")}</small><img src="/api/photo?request_id=${r.id}&kind=counter" class="order-photo" alt="Counter photo" /></div>` : ""}
+  </div>`;
+}
+
 // ==================== DASHBOARD & SHELF ====================
 async function loadDashboard() {
-  const res = await fetch("/api/dashboard");
-  const data = await res.json();
+  const { ok, data } = await apiFetch(`/api/dashboard?client_id=${encodeURIComponent(CLIENT_ID)}`);
+  if (!ok) return;
+
+  if (!nightShiftManual && typeof data.ist_hour === "number") {
+    nightShift = data.ist_hour >= 20 || data.ist_hour < 8;
+    $("btnNightShift").textContent = nightShift
+      ? T("Night Shift (24×7 · Auto IST)", "नाइट शिफ्ट (24×7 · ऑटो IST)")
+      : T("Day Shift (Auto IST)", "डे शिफ्ट (ऑटो IST)");
+    $("btnNightShift").classList.toggle("night", nightShift);
+  }
 
   const sel = $("shopSelect");
   const prevVal = sel.value || "1";
   cachedSuppliers = {};
   data.suppliers.forEach((s) => { cachedSuppliers[s.id] = s; });
-  sel.innerHTML = data.suppliers.map((s) => `<option value="${s.id}">${esc(s.name)} (${esc(s.zone)})</option>`).join("");
+  sel.innerHTML = data.suppliers.map((s) => {
+    const tag = s.verified ? "" : ` [${T("Unverified", "सत्यापन बाकी")}]`;
+    return `<option value="${s.id}">${esc(s.name)} (${esc(s.zone)})${tag}</option>`;
+  }).join("");
   if ([...sel.options].some((o) => o.value === prevVal)) sel.value = prevVal;
   const activeShopId = Number(sel.value);
   cachedRequests = {};
   data.requests.forEach((r) => { cachedRequests[r.id] = r; });
   loadMyShelf();
 
-  // Filter Shopkeeper Orders to ONLY selected shop + open Broadcasts
+  const todayIst = data.today_ist || "";
   const shopReqs = data.requests.filter((r) => !r.supplier_id || Number(r.supplier_id) === activeShopId);
-  const shopEarned = shopReqs
-    .filter((r) => ["Packing Now", "Runner Dispatched", "Delivered"].includes(r.status))
-    .reduce((acc, r) => acc + (r.unit_price_inr || 0), 0);
-  $("shopEarned").textContent = `₹${shopEarned.toLocaleString("en-IN")}`;
+  const shopEarnedToday = shopReqs
+    .filter((r) => ["Packing Now", "Runner Dispatched", "Delivered"].includes(r.status) && String(r.created_at || "").startsWith(todayIst))
+    .reduce((acc, r) => acc + (r.unit_price_inr || 0) * (r.quantity || 1), 0);
+  $("shopEarned").textContent = `₹${shopEarnedToday.toLocaleString("en-IN")}`;
   $("shopOrderCount").textContent = shopReqs.length;
 
   // Judge metrics
@@ -589,6 +713,7 @@ async function loadDashboard() {
   $("jEta").textContent = `${data.metrics.avg_eta_minutes} min`;
   $("jParts").textContent = data.metrics.active_parts;
   $("jNodes").textContent = data.metrics.suppliers_count;
+  $("jVerifiedSub").textContent = `${data.metrics.verified_suppliers_count} ${T("seeded verified", "वेरिफाइड (डेमो)")}`;
 
   const zoneCounts = {};
   data.suppliers.forEach((s) => { zoneCounts[s.zone] = (zoneCounts[s.zone] || 0) + 1; });
@@ -601,17 +726,27 @@ async function loadDashboard() {
       <small class="badge ${idx === 0 ? "buy" : "open"}">${c.phase}</small>
       <div style="font-weight:800; margin-top:6px;">${c.zone}</div>
       <div class="muted" style="margin:2px 0;">${c.desc}</div>
-      <strong>${zoneCounts[c.zone] || 0} Verified Nodes</strong>
+      <strong>${zoneCounts[c.zone] || 0} ${T("Listed Shops", "जुड़ी दुकानें")}</strong>
     </div>
   `).join("");
 
-  // Factory Orders
+  $("judgeOrdersList").innerHTML = !data.requests.length
+    ? `<div class="empty-note">${T("No orders recorded yet.", "अभी कोई ऑर्डर नहीं है।")}</div>`
+    : data.requests.slice(0, 15).map((r) => `
+      <div class="shelf-item">
+        <div><strong>${esc(r.gate_pass_code)}</strong> · ${esc(r.part_query)} (×${r.quantity || 1})<br/><small>${esc(r.requester_factory)} → ${esc(r.supplier_name || T("Broadcast", "ब्रॉडकास्ट"))} · ${esc(r.created_at)} IST</small></div>
+        <span class="badge ${r.status === "Delivered" ? "buy" : (["Cancelled", "Declined"].includes(r.status) ? "closed" : "open")}">${esc(statusLabel(r.status))}</span>
+      </div>
+    `).join("");
+
+  // Factory Orders — SCOPED to this device's client_id!
+  const myReqs = data.my_requests || [];
   const fBox = $("factoryOrdersList");
-  fBox.innerHTML = !data.requests.length
-    ? `<div class="empty-note">${T("No orders yet. Go back to Step 1 and pick a part.", "अभी कोई ऑर्डर नहीं है।")}</div>`
-    : data.requests.map((r) => {
+  fBox.innerHTML = !myReqs.length
+    ? `<div class="empty-note">${T("No orders from this device yet. Go back to Step 1 and pick a part.", "इस डिवाइस से अभी कोई ऑर्डर नहीं है। स्टेप 1 पर जाकर पार्ट चुनें।")}</div>`
+    : myReqs.map((r) => {
       const s = r.status;
-      const isCancelled = s === "Cancelled";
+      const isClosed = s === "Cancelled" || s === "Declined";
       const isPack = ["Packing Now", "Runner Dispatched", "Delivered"].includes(s);
       const isRun = ["Runner Dispatched", "Delivered"].includes(s);
       const isDel = s === "Delivered";
@@ -621,17 +756,18 @@ async function loadDashboard() {
         ? T("Waiting Quote", "कीमत की प्रतीक्षा")
         : `₹${totalAmt} (${qty} pc)`;
       return `
-      <article class="req-card ${isCancelled ? "closed-shop" : ""}">
+      <article class="req-card ${isClosed ? "closed-shop" : ""}">
         <div class="req-top">
           <div>
             <strong>${esc(r.part_query)}</strong>
-            <div class="part-meta">${esc(r.supplier_name || T("Nearby Shops", "पास की दुकानें"))} · ${esc(r.delivery_option)} (~${r.eta_minutes} min) · <strong>${priceLabel}</strong> · ${r.photo_verified ? T("Photo Verified ✓", "फोटो जांच पूरी ✓") : T("Waiting Shop Photo", "फोटो की प्रतीक्षा")}</div>
+            <div class="part-meta">${esc(r.supplier_name || T("Nearby Shops", "पास की दुकानें"))} · ${esc(r.delivery_option)} (~${r.eta_minutes} min) · <strong>${priceLabel}</strong> · ${r.has_counter_photo ? T("Counter Photo Attached ✓", "काउंटर फोटो मिली ✓") : T("Waiting Shop Photo", "दुकान फोटो की प्रतीक्षा")}</div>
             ${r.return_due ? `<div class="part-meta"><strong>${T("Return Due:", "वापसी तिथि:")}</strong> ${esc(r.return_due)}</div>` : ""}
+            ${r.expires_at && s === "Waiting Shop Confirmation" ? `<div class="part-meta">${T("Auto-cancels at", "ऑटो-रद्द समय:")} ${esc(r.expires_at)} IST</div>` : ""}
           </div>
-          <span class="badge ${isDel ? "buy" : (isCancelled ? "closed" : "open")}">${esc(s)}</span>
+          <span class="badge ${isDel ? "buy" : (isClosed ? "closed" : "open")}">${esc(statusLabel(s))}</span>
         </div>
-        ${r.photo_data ? `<img src="${r.photo_data}" class="order-photo" alt="Part verification photo" />` : ""}
-        ${!isCancelled ? `
+        ${renderPhotoPair(r)}
+        ${!isClosed ? `
         <div class="progress-bar">
           <span class="p-step done">${T("1. Ordered", "1. ऑर्डर")}</span>
           <span class="p-step ${isPack ? "done" : "curr"}">${T("2. Packing", "2. पैकिंग")}</span>
@@ -646,42 +782,46 @@ async function loadDashboard() {
         `).join("")}
         <div class="btn-row">
           <button class="btn ghost sm" type="button" onclick="openGatePassById(${r.id})">${T("Gate Pass / Bill", "गेट पास / बिल")}</button>
-          ${!isDel && !isCancelled ? `<button class="btn green sm" type="button" onclick="setOrderStatus(${r.id}, 'Delivered')">${T("Part Received at Gate ✓", "पार्ट गेट पर मिला ✓")}</button>` : ""}
-          ${!isDel && !isCancelled ? `<button class="btn ghost sm" type="button" onclick="setOrderStatus(${r.id}, 'Cancelled')">${T("Cancel", "रद्द करें")}</button>` : ""}
+          ${isPack && !isDel && !isClosed ? `<button class="btn green sm" type="button" onclick="setOrderStatus(${r.id}, 'Delivered')">${T("Part Received at Gate ✓", "पार्ट गेट पर मिला ✓")}</button>` : ""}
+          ${!isDel && !isClosed ? `<button class="btn ghost sm" type="button" onclick="setOrderStatus(${r.id}, 'Cancelled')">${T("Cancel", "रद्द करें")}</button>` : ""}
         </div>
       </article>
     `;
     }).join("");
 
-  // Shopkeeper Orders (Filtered for active shop!)
+  // Shopkeeper Orders (Filtered for active shop + open broadcasts)
   const sBox = $("shopOrdersList");
   sBox.innerHTML = !shopReqs.length
     ? `<div class="empty-note">${T("No orders for this shop yet.", "इस दुकान के लिए अभी कोई ऑर्डर नहीं है।")}</div>`
     : shopReqs.map((r) => {
       const sup = cachedSuppliers[activeShopId];
       const alreadyReplied = (r.replies || []).some((rep) => sup && rep.supplier_name === sup.name);
+      const isClosed = r.status === "Cancelled" || r.status === "Declined";
       return `
-        <article class="req-card">
+        <article class="req-card ${isClosed ? "closed-shop" : ""}">
           <div class="req-top">
             <div>
               <strong>${esc(r.part_query)}</strong>
-              <div class="part-meta">${esc(r.requester_factory)} · <strong>₹${(r.unit_price_inr || 0) * (r.quantity || 1)}</strong> (${r.quantity || 1} pc) · ${esc(r.delivery_option)}</div>
+              <div class="part-meta">${esc(r.requester_factory)} · <strong>₹${(r.unit_price_inr || 0) * (r.quantity || 1)}</strong> (${r.quantity || 1} pc) · ${esc(r.delivery_option)} · <span class="badge ${r.status === "Delivered" ? "buy" : (isClosed ? "closed" : "open")}">${esc(statusLabel(r.status))}</span></div>
             </div>
             <button class="speak-btn" type="button" onclick="speakOrder(${r.id})">${T("Listen", "सुनें")}</button>
           </div>
-          ${r.photo_data ? `<img src="${r.photo_data}" class="order-photo" alt="Attached photo" />` : ""}
+          ${renderPhotoPair(r)}
           <div class="btn-row">
             ${["Broadcast Sent", "Offer Received"].includes(r.status) && !alreadyReplied ? `
-              <input id="quotePrice_${r.id}" type="number" value="430" min="1" style="width:92px;min-height:36px;padding:4px 8px;" aria-label="Quote price" />
+              <input id="quotePrice_${r.id}" type="number" value="430" min="1" style="width:96px;min-height:44px;padding:6px 8px;" aria-label="Quote price" />
               <button class="btn green sm" type="button" onclick="replyBroadcast(${r.id})">${T("YES, I HAVE IT", "हाँ, मेरे पास है")}</button>
             ` : (alreadyReplied && r.status === "Offer Received" ? `<span class="badge open">${T("Quote Sent — Waiting Factory", "कीमत भेजी गई")}</span>` : "")}
-            ${r.status === "Waiting Shop Confirmation" ? `<button class="btn green sm" type="button" onclick="setOrderStatus(${r.id}, 'Packing Now')">${T("YES, PACKING NOW", "हाँ, पैक कर रहे हैं")}</button>` : ""}
-            ${!r.photo_verified && r.status !== "Cancelled" ? `
+            ${r.status === "Waiting Shop Confirmation" ? `
+              <button class="btn green sm" type="button" onclick="setOrderStatus(${r.id}, 'Packing Now')">${T("YES, PACKING NOW", "हाँ, पैक कर रहे हैं")}</button>
+              <button class="btn danger sm" type="button" onclick="setOrderStatus(${r.id}, 'Declined')">${T("Don't Have It", "स्टॉक नहीं है")}</button>
+            ` : ""}
+            ${!r.has_counter_photo && !isClosed && r.status !== "Broadcast Sent" ? `
               <label class="btn ghost sm file-btn">
                 ${T("Upload Counter Photo", "काउंटर फोटो भेजें")}
-                <input type="file" accept="image/*" hidden onchange="uploadCounterPhoto(${r.id}, this)" />
+                <input type="file" accept="image/jpeg,image/png,image/webp" hidden onchange="uploadCounterPhoto(${r.id}, this)" />
               </label>
-            ` : (r.photo_verified ? `<span class="badge buy">${T("Photo Sent ✓", "फोटो भेजी गई ✓")}</span>` : "")}
+            ` : (r.has_counter_photo ? `<span class="badge buy">${T("Counter Photo Sent ✓", "काउंटर फोटो भेजी ✓")}</span>` : "")}
             ${r.status === "Packing Now" ? `<button class="btn primary sm" type="button" onclick="setOrderStatus(${r.id}, 'Runner Dispatched')">${r.delivery_option === "Bike Boy Pickup" ? T("Ready for Bike Boy", "बाइक बॉय के लिए तैयार") : T("Handed to Rider", "राइडर को दिया")}</button>` : ""}
           </div>
         </article>
@@ -692,30 +832,44 @@ async function loadDashboard() {
 window.uploadCounterPhoto = async (reqId, inputEl) => {
   const file = inputEl.files[0];
   if (!file) return;
-  const compressed = await resizeImageFile(file, 480);
-  await fetch("/api/requests/photo-verify", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ request_id: reqId, photo_data: compressed }),
-  });
-  showToast(T("Real counter photo sent to factory!", "फोटो फैक्ट्री को भेज दी गई!"));
-  loadDashboard();
+  try {
+    const compressed = await resizeImageFile(file, 480);
+    const { ok } = await apiFetch("/api/requests/photo-verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ request_id: reqId, counter_photo_data: compressed }),
+    });
+    if (ok) {
+      showToast(T("Counter photo sent to factory!", "काउंटर फोटो फैक्ट्री को भेज दी गई!"));
+      loadDashboard();
+    }
+  } catch {
+    showToast(T("Please choose a valid JPEG/PNG/WebP image.", "कृपया सही JPEG/PNG/WebP फोटो चुनें।"), true);
+  }
 };
 
 window.acceptOffer = async (request_id, reply_id) => {
-  await fetch("/api/broadcast/accept", {
+  const { ok } = await apiFetch("/api/broadcast/accept", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ request_id, reply_id }),
   });
-  showToast(T("Offer accepted! Shop is packing now.", "ऑफर पक्का हुआ!"));
-  loadDashboard();
+  if (ok) {
+    showToast(T("Offer accepted! Shop is packing now.", "ऑफर पक्का हुआ!"));
+    loadDashboard();
+  }
 };
 
 window.setOrderStatus = async (request_id, status) => {
-  await fetch("/api/requests/status", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request_id, status }) });
-  showToast(`Updated: ${status}`);
-  loadDashboard();
+  const { ok } = await apiFetch("/api/requests/status", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ request_id, status }),
+  });
+  if (ok) {
+    showToast(T(`Updated: ${statusLabel(status)}`, `अपडेट हुआ: ${statusLabel(status)}`));
+    loadDashboard();
+  }
 };
 
 window.speakOrder = (id) => {
@@ -728,13 +882,15 @@ window.speakOrder = (id) => {
 window.replyBroadcast = async (request_id) => {
   const sup = cachedSuppliers[Number($("shopSelect").value)] || { name: "MIDC Store", zone: "Hingna MIDC", phone: "+91-98230-22109" };
   const price = Number($(`quotePrice_${request_id}`)?.value) || 430;
-  await fetch("/api/broadcast/reply", {
+  const { ok } = await apiFetch("/api/broadcast/reply", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ request_id, supplier_name: sup.name, zone: sup.zone, phone: sup.phone, offer_mode: "Buy", price_inr: price, eta_minutes: 14, note: `Ready at ${sup.zone}` }),
   });
-  showToast(T(`Reply sent (₹${price})!`, `जवाब भेजा गया (₹${price})!`));
-  loadDashboard();
+  if (ok) {
+    showToast(T(`Reply sent (₹${price})!`, `जवाब भेजा गया (₹${price})!`));
+    loadDashboard();
+  }
 };
 
 window.openGatePassById = (id) => {
@@ -747,12 +903,12 @@ window.openGatePassById = (id) => {
   $("passBody").innerHTML = `
     <strong>${T("Part:", "पार्ट:")}</strong> ${esc(r.part_query)} (×${qty})<br/>
     <strong>${T("Seller:", "दुकान:")}</strong> ${esc(r.supplier_name || "MIDC Partner")}<br/>
-    <strong>${T("Delivery:", "डिलीवरी:")}</strong> ${esc(r.delivery_option)}<br/>
+    <strong>${T("Delivery:", "डिलीवरी:")}</strong> ${esc(r.delivery_option)} (~${r.eta_minutes} min)<br/>
     <strong>${T("Total:", "कुल:")}</strong> ₹${partTotal} + ₹${fee} = <strong>₹${partTotal + fee}</strong><br/>
     ${r.return_due ? `<strong>${T("48-Hr Return Due:", "वापसी अंतिम समय:")}</strong> ${esc(r.return_due)}<br/>` : ""}
-    <strong>${T("Time:", "समय:")}</strong> ${esc(r.created_at)}
+    <strong>${T("Time:", "समय:")}</strong> ${esc(r.created_at)} IST
   `;
-  lastPassText = `SpareSetu Gate Pass ${r.gate_pass_code}\nPart: ${r.part_query} (x${qty})\nPickup From: ${r.supplier_name || "MIDC Partner"}\nDelivery: ${r.delivery_option}\nTotal: Rs ${partTotal + fee}${r.return_due ? `\nReturn Due: ${r.return_due}` : ""}`;
+  lastPassText = `SpareSetu Gate Pass ${r.gate_pass_code}\nPart: ${r.part_query} (x${qty})\nPickup From: ${r.supplier_name || "MIDC Partner"}\nDelivery: ${r.delivery_option} (~${r.eta_minutes} min)\nTotal: Rs ${partTotal + fee}${r.return_due ? `\nReturn Due: ${r.return_due}` : ""}`;
   $("passModal").classList.remove("hidden");
 };
 $("btnCopyWa").addEventListener("click", async () => {
@@ -766,28 +922,27 @@ $("btnRefreshShop").addEventListener("click", loadDashboard);
 $("btnToggleNewShop").addEventListener("click", () => $("newShopBox").classList.toggle("hidden"));
 $("btnCreateShop").addEventListener("click", async () => {
   const name = $("newShopName").value.trim();
-  if (!name) { showToast(T("Enter your shop name", "दुकान का नाम लिखें")); return; }
-  const res = await fetch("/api/suppliers", {
+  if (!name) { showToast(T("Enter your shop name", "दुकान का नाम लिखें"), true); return; }
+  const { ok, data } = await apiFetch("/api/suppliers", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name, zone: $("newShopZone").value, phone: $("newShopPhone").value.trim() || "+91-98230-00000" }),
   });
-  const data = await res.json();
-  if (res.ok) {
+  if (ok) {
     $("newShopName").value = "";
     $("newShopBox").classList.add("hidden");
     await loadDashboard();
     $("shopSelect").value = String(data.supplier_id);
     loadDashboard();
-    showToast(T(`Shop "${name}" registered!`, `"${name}" दुकान जुड़ गई!`));
+    showToast(T(`Shop "${name}" registered (pending verification)!`, `"${name}" दुकान जुड़ गई (सत्यापन बाकी)!`));
   }
 });
 
 async function loadMyShelf() {
   const sid = $("shopSelect").value;
   if (!sid) return;
-  const res = await fetch(`/api/supplier-parts?supplier_id=${encodeURIComponent(sid)}`);
-  const data = await res.json();
+  const { ok, data } = await apiFetch(`/api/supplier-parts?supplier_id=${encodeURIComponent(sid)}`);
+  if (!ok) return;
   const parts = (data.parts || []).filter((p) => p.quantity > 0);
   $("myShelfList").innerHTML = !parts.length
     ? `<div class="empty-note">${T("No active parts in this shop. Add your first part above!", "अभी कोई पार्ट नहीं है। ऊपर से जोड़ें!")}</div>`
@@ -796,7 +951,7 @@ async function loadMyShelf() {
         <div><strong>${esc(p.part_name)}</strong> <span class="badge open">${esc(p.category)}</span><br/><small>${T("Qty", "मात्रा")}: <strong>${p.quantity}</strong></small></div>
         <div class="shelf-controls">
           <span style="font-size:12px;font-weight:700;">₹</span>
-          <input type="number" value="${p.price_inr}" min="0" style="width:74px;min-height:32px;padding:3px 6px;font-size:13px;" onchange="updateShelfPrice(${p.id}, this.value)" aria-label="Edit price" />
+          <input type="number" value="${p.price_inr}" min="0" style="width:76px;min-height:44px;padding:4px 6px;font-size:14px;" onchange="updateShelfPrice(${p.id}, this.value)" aria-label="Edit price" />
           <button class="mini-btn" type="button" onclick="updateShelf(${p.id}, ${p.quantity - 1})">−</button>
           <button class="mini-btn" type="button" onclick="updateShelf(${p.id}, ${p.quantity + 1})">+</button>
           <button class="mini-btn del" type="button" onclick="updateShelf(${p.id}, 0)" title="Mark Out of Stock">✕</button>
@@ -806,40 +961,54 @@ async function loadMyShelf() {
 }
 
 window.updateShelfPrice = async (part_id, price_inr) => {
-  await fetch("/api/parts/update", {
+  const { ok } = await apiFetch("/api/parts/update", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ part_id, price_inr: Math.max(0, Number(price_inr) || 0) }),
   });
-  showToast(T("Price updated", "कीमत अपडेट हुई"));
+  if (ok) showToast(T("Price updated", "कीमत अपडेट हुई"));
 };
 
 window.updateShelf = async (part_id, quantity) => {
-  await fetch("/api/parts/update", {
+  const { ok } = await apiFetch("/api/parts/update", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ part_id, quantity: Math.max(0, quantity) }),
   });
-  loadMyShelf();
-  showToast(quantity <= 0 ? T("Marked out of stock", "स्टॉक खत्म किया गया") : T("Stock updated", "स्टॉक अपडेट हुआ"));
+  if (ok) {
+    loadMyShelf();
+    showToast(quantity <= 0 ? T("Marked out of stock", "स्टॉक खत्म किया गया") : T("Stock updated", "स्टॉक अपडेट हुआ"));
+  }
 };
 
 $("shopSelect").addEventListener("change", loadDashboard);
 
 $("btnJudgeParse").addEventListener("click", async () => {
-  const res = await fetch("/api/parse-messy", {
+  const { ok, data } = await apiFetch("/api/parse-messy", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ raw_text: $("jMessyInput").value }),
   });
-  const data = await res.json();
+  if (!ok) return;
   $("jParseOut").innerHTML = (data.parsed || []).map((p) => `
     <div class="shelf-item">
-      <div><strong>${p.part_name}</strong> (${p.category}) · Code: <code>${p.part_code || "—"}</code></div>
-      <div>Qty: <strong>${p.quantity}</strong> · <strong>₹${p.price_inr}</strong></div>
+      <div><strong>${esc(p.part_name)}</strong> (${esc(p.category)}) · ${T("Code:", "कोड:")} <code>${esc(p.part_code || "—")}</code></div>
+      <div>${T("Qty:", "मात्रा:")} <strong>${esc(p.quantity)}</strong> · <strong>₹${esc(p.price_inr)}</strong></div>
     </div>
   `).join("");
 });
+
+// Live polling so broadcast replies, photos & status updates appear automatically
+setInterval(() => {
+  if (document.hidden) return;
+  const modalOpen = !$("orderModal").classList.contains("hidden") || !$("passModal").classList.contains("hidden");
+  if (modalOpen) return;
+  const onFactoryOrders = currentScreen === "factory" && currentFactoryStep === 3;
+  const onShopOrders = currentScreen === "shop" && $("sTabOrders").classList.contains("active");
+  if (onFactoryOrders || onShopOrders) {
+    loadDashboard();
+  }
+}, 6000);
 
 applyLanguage();
 loadDashboard();

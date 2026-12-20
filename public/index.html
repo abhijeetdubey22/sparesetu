@@ -68,7 +68,7 @@
           <span data-i18n="trust2S">Borrow from nearby open factories</span>
         </div>
         <div class="trust-pill">
-          <strong data-i18n="trust3T">~18 Min MIDC Delivery</strong>
+          <strong data-i18n="trust3T">Distance-Based MIDC ETA</strong>
           <span data-i18n="trust3S">Bike boy, Runner or Shop delivery</span>
         </div>
       </div>
@@ -150,7 +150,7 @@
           <div class="field" style="margin-top:14px;">
             <label for="searchQuery" data-i18n="searchLbl">Type or speak part name / number</label>
             <div class="input-wrap">
-              <input id="searchQuery" type="search" placeholder="e.g. 6205 bearing, water pump, fuse..." />
+              <input id="searchQuery" type="search" placeholder="e.g. 6205 bearing, 25x52x15, water pump seal..." />
               <button id="btnVoiceSearch" class="mic-btn" type="button" aria-label="Speak part name">
                 <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/></svg>
               </button>
@@ -162,7 +162,7 @@
             <label class="btn ghost sm file-btn">
               <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
               <span data-i18n="attachBrokenPhoto">Attach Broken Part Photo (Optional)</span>
-              <input id="brokenPhotoInput" type="file" accept="image/*" hidden />
+              <input id="brokenPhotoInput" type="file" accept="image/jpeg,image/png,image/webp" hidden />
             </label>
             <img id="brokenPhotoPreview" class="thumb-preview hidden" alt="Broken part preview" />
           </div>
@@ -198,7 +198,7 @@
             <strong id="rvOrigin">Hingna MIDC</strong>
             <small data-i18n="yourFactoryLbl">Your Factory</small>
           </div>
-          <div class="rv-line"><span data-i18n="runnerRadius">~8–22 min runner radius</span></div>
+          <div class="rv-line"><span data-i18n="runnerRadius">Ranked by Match, ETA &amp; Cost</span></div>
           <div class="rv-node dest">
             <span class="rv-dot green"></span>
             <strong id="rvCount">0 Matches</strong>
@@ -223,6 +223,7 @@
           <h2 data-i18n="myOrdersTitle">My Orders &amp; Gate Pass</h2>
           <button id="btnNewSearch" class="btn primary sm" type="button" data-i18n="newPartBtn">+ Need Another Part</button>
         </div>
+        <p class="muted" id="myOrdersScopeNote" data-i18n="myOrdersScopeNote">Showing orders placed from this device only. Updates automatically.</p>
         <div id="factoryOrdersList" class="requests-list"></div>
       </div>
     </section>
@@ -232,7 +233,7 @@
       <div class="guide-bar">
         <button class="back-btn" id="btnShopBack" type="button" data-i18n="homeBtn">← Home</button>
         <div class="shop-khata-pill">
-          <span data-i18n="earnedToday">Today's Sales:</span> <strong id="shopEarned">₹0</strong>
+          <span data-i18n="earnedToday">Today's Sales (IST):</span> <strong id="shopEarned">₹0</strong>
         </div>
       </div>
 
@@ -284,7 +285,7 @@
             <h2 data-i18n="incomingOrdersTitle">Orders For Your Shop</h2>
             <button id="btnRefreshShop" class="btn ghost sm" type="button" data-i18n="refreshBtn">Refresh</button>
           </div>
-          <p class="muted" data-i18n="shopOrderGuide">Tap Listen to hear the order. Attach a counter photo &amp; tap YES to pack.</p>
+          <p class="muted" data-i18n="shopOrderGuide">Tap Listen to hear the order. Confirm packing, decline if out of stock, or upload a counter photo.</p>
           <div id="shopOrdersList" class="requests-list"></div>
         </div>
       </div>
@@ -306,7 +307,7 @@
           <div class="form-row" style="margin-top:12px;">
             <div class="field grow">
               <label for="quickPartCode" data-i18n="partNumLbl">Step 2: Type ANY Part Name or Number</label>
-              <input id="quickPartCode" type="text" placeholder="e.g. SKF 6205, Motor Seal, Brass Valve..." />
+              <input id="quickPartCode" type="text" placeholder="e.g. SKF 6205, Water Pump Seal, Brass Valve..." />
             </div>
             <div class="field" style="min-width:120px;">
               <label for="quickQty" data-i18n="qtyLbl">How many?</label>
@@ -335,7 +336,7 @@
 
           <details class="notebook-box">
             <summary data-i18n="notebookToggle">Have many parts in a Notebook or WhatsApp? Paste here</summary>
-            <textarea id="messyInput" rows="4" placeholder="SKF 6205 brg - 4 nos - Rs 420&#10;Water pump seal 2 pcs 300/-"></textarea>
+            <textarea id="messyInput" rows="4" placeholder="SKF 6205 brg - 4 nos - Rs 420&#10;Water pump seal 2 pcs 300/-&#10;Omron M12 sensor qty 2 Rs 1,150"></textarea>
             <div class="btn-row">
               <label class="btn ghost sm file-btn">
                 <span data-i18n="uploadFileBtn">Upload File</span>
@@ -357,32 +358,46 @@
     <section id="screen-judge" class="screen">
       <div class="guide-bar">
         <button class="back-btn" id="btnJudgeBack" type="button" data-i18n="homeBtn">← Home</button>
-        <span class="badge open">JUNCTION 2027 · IMPACT &amp; SCALE PROOF</span>
+        <span class="badge open">JUNCTION 2027 · IMPACT &amp; SCALE DEMO</span>
       </div>
 
       <div class="khata-strip">
-        <div class="kpi-card accent"><div class="kpi-label" data-i18n="jSavedLbl">Downtime Saved</div><div class="kpi-val" id="jSaved">₹0</div></div>
+        <div class="kpi-card accent">
+          <div class="kpi-label" data-i18n="jSavedLbl">Est. Downtime Saved</div>
+          <div class="kpi-val" id="jSaved">₹0</div>
+          <small class="kpi-sub" data-i18n="jSavedNote">est. rate × 6 hrs</small>
+        </div>
         <div class="kpi-card"><div class="kpi-label" data-i18n="jEtaLbl">Avg Pickup Time</div><div class="kpi-val" id="jEta">16 min</div></div>
         <div class="kpi-card"><div class="kpi-label" data-i18n="jPartsLbl">Active Local Parts</div><div class="kpi-val" id="jParts">0</div></div>
-        <div class="kpi-card"><div class="kpi-label" data-i18n="jNodesLbl">Verified Nodes</div><div class="kpi-val" id="jNodes">0</div></div>
+        <div class="kpi-card">
+          <div class="kpi-label" data-i18n="jNodesLbl">Active Shops</div>
+          <div class="kpi-val" id="jNodes">0</div>
+          <small class="kpi-sub" id="jVerifiedSub">0 verified</small>
+        </div>
       </div>
 
       <div class="card-box" style="margin-bottom:14px;">
         <h2 data-i18n="jScaleTitle">Start Small → Grow (Nagpur Industrial Rollout)</h2>
-        <p class="muted" data-i18n="jScaleSub">Live node distribution across Vidarbha industrial zones from SQLite:</p>
+        <p class="muted" data-i18n="jScaleSub">Live node distribution across Vidarbha industrial zones from SQLite (seeded demo + self-registered):</p>
         <div id="clusterRollout" class="cluster-grid"></div>
       </div>
 
-      <div class="card-box">
+      <div class="card-box" style="margin-bottom:14px;">
         <h2 data-i18n="jParseTitle">Imperfect-Data Normalizer (Paper / WhatsApp / Excel)</h2>
-        <p class="muted" data-i18n="jParseSub">Test how SpareSetu turns unstructured shopkeeper notes into searchable, alias-matched inventory:</p>
-        <textarea id="jMessyInput" rows="3">SKF 6205 brg - 4 nos - Rs 420
-24v pnp prox sensor Omron, qty 2, ₹1150
+        <p class="muted" data-i18n="jParseSub">Test how SpareSetu keeps shopkeeper wording readable while normalizing aliases for search:</p>
+        <textarea id="jMessyInput" rows="3">SKF 6205 brg - 4 nos - Rs 1,150
+Water pump seal 2 pcs 300/-
 Fenner B-52 vb 6 pcs 345/-</textarea>
         <div class="btn-row">
           <button id="btnJudgeParse" class="btn primary sm" type="button" data-i18n="jRunParseBtn">Run Messy-Data Parser</button>
         </div>
         <div id="jParseOut" class="shelf-list" style="margin-top:10px;"></div>
+      </div>
+
+      <div class="card-box">
+        <h2 data-i18n="jAllOrdersTitle">All Demo Orders (Cluster Overview)</h2>
+        <p class="muted" data-i18n="jAllOrdersSub">Read-only overview across all factories for judges (individual phones only manage their own orders):</p>
+        <div id="judgeOrdersList" class="shelf-list"></div>
       </div>
     </section>
   </main>
@@ -398,23 +413,23 @@ Fenner B-52 vb 6 pcs 345/-</textarea>
       </div>
       <div class="deliv-options">
         <label class="deliv-opt">
-          <input type="radio" name="delivOpt" value="Bike Boy Pickup|0|8" />
+          <input type="radio" name="delivOpt" value="Bike Boy Pickup" />
           <div>
-            <strong data-i18n="deliv1T">My Bike Boy Pickup (Est. ~8 mins · No delivery fee)</strong>
+            <strong id="deliv1Title">My Bike Boy Pickup (No delivery fee)</strong>
             <span data-i18n="deliv1S">Shop packs it now; your boy picks up at counter.</span>
           </div>
         </label>
         <label class="deliv-opt">
-          <input type="radio" name="delivOpt" value="MIDC Runner|40|18" checked />
+          <input type="radio" name="delivOpt" value="MIDC Runner" checked />
           <div>
-            <strong data-i18n="deliv2T">Send Local Runner (~18 mins · ₹40 fee)</strong>
+            <strong id="deliv2Title">Send Local Runner (₹40 fee)</strong>
             <span data-i18n="deliv2S">Runner brings it to your factory gate.</span>
           </div>
         </label>
         <label class="deliv-opt">
-          <input type="radio" name="delivOpt" value="Shop Delivery|0|28" />
+          <input type="radio" name="delivOpt" value="Shop Delivery" />
           <div>
-            <strong data-i18n="deliv3T">Shopkeeper Delivery (~28 mins)</strong>
+            <strong id="deliv3Title">Shopkeeper Delivery (No extra fee)</strong>
             <span data-i18n="deliv3S">Pay Cash / UPI at factory gate.</span>
           </div>
         </label>

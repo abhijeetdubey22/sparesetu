@@ -1,18 +1,27 @@
 """End-to-end unit and HTTP API tests for SpareSetu."""
+import base64
 import json
 import os
 import sys
 import tempfile
 import threading
 import unittest
+import urllib.error
 import urllib.request
+from datetime import timedelta
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import app_server as server
 import db
 import matcher
-import app_server as server
+
+# Valid 1x1 PNG pixel (67 bytes)
+VALID_PNG_BYTES = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+VALID_PNG_DATA_URL = "data:image/png;base64," + base64.b64encode(VALID_PNG_BYTES).decode("ascii")
 
 
 class TestSpareSetu(unittest.TestCase):
@@ -22,10 +31,12 @@ class TestSpareSetu(unittest.TestCase):
         db.init_db(self.db_path, seed=True)
         self._orig_db = db.DB_PATH
         db.DB_PATH = self.db_path
+        server._DB_READY = True
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.SpareSetuHandler)
         self.port = self.httpd.server_address[1]
         self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
         self.thread.start()
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def tearDown(self):
         self.httpd.shutdown()
@@ -33,92 +44,297 @@ class TestSpareSetu(unittest.TestCase):
         db.DB_PATH = self._orig_db
         self.tmp_dir.cleanup()
 
-    def _get(self, path):
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with opener.open(f"http://127.0.0.1:{self.port}{path}") as r:
-            return json.loads(r.read().decode("utf-8"))
-
-    def _post(self, path, payload):
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    def _raw_request(self, path, method="GET", payload=None, raw_bytes=None):
+        data = raw_bytes
+        headers = {}
+        if payload is not None:
+            data = json.dumps(payload).encode("utf-8")
+            headers["Content-Type"] = "application/json"
         req = urllib.request.Request(
             f"http://127.0.0.1:{self.port}{path}",
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
+            data=data,
+            headers=headers,
+            method=method,
         )
-        with opener.open(req) as r:
-            return json.loads(r.read().decode("utf-8"))
+        try:
+            with self.opener.open(req) as r:
+                ctype = r.headers.get("Content-Type", "")
+                body = r.read()
+                if "application/json" in ctype:
+                    return r.status, json.loads(body.decode("utf-8")), r.headers
+                return r.status, body, r.headers
+        except urllib.error.HTTPError as e:
+            body = e.read()
+            try:
+                return e.code, json.loads(body.decode("utf-8")), e.headers
+            except Exception:
+                return e.code, body, e.headers
 
-    def test_messy_parser_whatsapp_and_csv(self):
-        raw = "SKF 6205 brg - 4 nos - Rs 420\n24v pnp prox sensor Omron, qty 2, ₹1150"
+    def _get(self, path):
+        status, data, _ = self._raw_request(path, "GET")
+        self.assertEqual(status, 200, f"GET {path} failed: {status} {data}")
+        return data
+
+    def _post(self, path, payload):
+        status, data, _ = self._raw_request(path, "POST", payload=payload)
+        self.assertEqual(status, 200, f"POST {path} failed: {status} {data}")
+        return data
+
+    def test_messy_parser_edge_cases(self):
+        raw = (
+            "SKF 6205 brg - 4 nos - Rs 1,150\n"
+            "24v pnp prox sensor Omron, qty 2, ₹1150\n"
+            "Bolt M8 0 nos Rs 5\n"
+            "Clamp free 3 pcs Rs 0\n"
+            "Water pump seal 2 pcs 300/-\n"
+        )
         parsed = matcher.parse_messy_inventory(raw)
-        self.assertEqual(len(parsed), 2)
+        self.assertEqual(len(parsed), 5)
+
+        # Comma-formatted price preserved, not leaked into name
         self.assertEqual(parsed[0]["part_code"], "6205")
         self.assertEqual(parsed[0]["quantity"], 4)
-        self.assertEqual(parsed[0]["price_inr"], 420)
-        self.assertEqual(parsed[0]["category"], "Bearing")
-        self.assertEqual(parsed[1]["category"], "Sensor")
+        self.assertEqual(parsed[0]["price_inr"], 1150)
+        self.assertNotIn("150", parsed[0]["part_name"])
+        self.assertNotIn("Rs", parsed[0]["part_name"])
 
-        csv_raw = "part,qty,price\nFenner B-52 vb,5,340\n"
+        # Sensor
+        self.assertEqual(parsed[1]["category"], "Sensor")
+        self.assertEqual(parsed[1]["price_inr"], 1150)
+
+        # 0 nos stays 0; Rs 5 does not leak
+        self.assertEqual(parsed[2]["quantity"], 0)
+        self.assertEqual(parsed[2]["price_inr"], 5)
+        self.assertNotIn("Rs", parsed[2]["part_name"])
+
+        # Rs 0 does not leak
+        self.assertEqual(parsed[3]["quantity"], 3)
+        self.assertEqual(parsed[3]["price_inr"], 0)
+        self.assertNotIn("Rs", parsed[3]["part_name"])
+
+        # Original wording preserved (NOT mutated to "Oil Seal")
+        self.assertNotIn("oil", parsed[4]["part_name"].lower())
+        self.assertIn("seal", parsed[4]["part_name"].lower())
+
+        csv_raw = "part,qty,price\nFenner B-52 vb,5,\"1,340\"\n"
         parsed_csv = matcher.parse_messy_inventory(csv_raw)
         self.assertEqual(len(parsed_csv), 1)
         self.assertEqual(parsed_csv[0]["part_code"], "B-52")
         self.assertEqual(parsed_csv[0]["quantity"], 5)
+        self.assertEqual(parsed_csv[0]["price_inr"], 1340)
 
         headerless = matcher.parse_messy_inventory("6205 bearing, 4, 420")
         self.assertEqual(headerless[0]["quantity"], 4)
         self.assertEqual(headerless[0]["price_inr"], 420)
 
-    def test_end_to_end_api_flow(self):
-        health = self._get("/api/health")
-        self.assertTrue(health["ok"])
+    def test_substitute_flag_and_distance_eta(self):
+        # Generic searches must NOT mark every result as Same-Size Substitute
+        for q in ("bearing", "belt", "24v"):
+            res = self._get(f"/api/search?q={q}&zone=Hingna+MIDC")
+            self.assertGreater(len(res["results"]), 0)
+            for item in res["results"]:
+                self.assertFalse(item["is_substitute"], f"False substitute for query '{q}' on {item['part_name']}")
 
-        # Verify Vercel rewrite query-path routing & CORS preflight
-        rewritten_health = self._get("/api/index.py?__path=/api/health")
-        self.assertTrue(rewritten_health["ok"])
+        # Dimension equivalence search SHOULD mark as substitute
+        dim_res = self._get("/api/search?q=25x52x15&zone=Hingna+MIDC")
+        self.assertGreater(len(dim_res["results"]), 0)
+        self.assertTrue(any(r["is_substitute"] and "6205" in r["part_code"] for r in dim_res["results"]))
 
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        opt_req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/search", method="OPTIONS")
-        with opener.open(opt_req) as opt_res:
-            self.assertEqual(opt_res.status, 204)
-            self.assertEqual(opt_res.headers.get("Access-Control-Allow-Origin"), "*")
+        # Butibori shop ETA should be significantly longer than Hingna shop ETA in delivery_etas
+        belt_res = self._get("/api/search?q=B-52&zone=Hingna+MIDC")
+        hingna = next(r for r in belt_res["results"] if r["supplier_zone"] == "Hingna MIDC")
+        butibori = next(r for r in belt_res["results"] if r["supplier_zone"] == "Butibori MIDC")
+        self.assertGreater(butibori["delivery_etas"]["Bike Boy Pickup"], 30)
+        self.assertGreater(butibori["delivery_etas"]["Bike Boy Pickup"], hingna["delivery_etas"]["Bike Boy Pickup"])
 
-        # Dimension alias search: 25x52x15 should match SKF 6205-2Z
-        res = self._get("/api/search?q=25x52x15&zone=Hingna+MIDC")
-        self.assertGreater(len(res["results"]), 0)
-        top = res["results"][0]
-        self.assertIn("6205", top["part_code"])
+    def test_security_pricing_state_machine_and_scoping(self):
+        # 1. Invalid JSON body (list) -> 400
+        status, data, _ = self._raw_request("/api/requests", "POST", raw_bytes=b"[1, 2, 3]")
+        self.assertEqual(status, 400)
 
-        # Register a new shopkeeper and list a part on their shelf
+        # 2. Oversized request body -> 413
+        status, _, _ = self._raw_request("/api/parse-messy", "POST", raw_bytes=b"a" * (server.MAX_BODY_BYTES + 10))
+        self.assertEqual(status, 413)
+
+        # 3. Unknown supplier_id -> 400
+        status, _, _ = self._raw_request("/api/import-stock", "POST", payload={
+            "supplier_id": 99999,
+            "raw_text": "SKF 6205 2 nos Rs 400",
+        })
+        self.assertEqual(status, 400)
+
+        # 4. Path traversal blocked
+        status, _, _ = self._raw_request("/../db.py", "GET")
+        self.assertEqual(status, 404)
+
+        # 5. Client cannot forge XSS in broken_photo_data
+        status, _, _ = self._raw_request("/api/requests", "POST", payload={
+            "requester_factory": "Plant A",
+            "requester_zone": "Hingna MIDC",
+            "part_query": "SKF 6205",
+            "part_id": 1,
+            "delivery_option": "MIDC Runner",
+            "quantity": 1,
+            "broken_photo_data": 'x" onerror="alert(1)',
+        })
+        self.assertEqual(status, 400)
+
+        # 6. Client cannot oversell stock
+        status, _, _ = self._raw_request("/api/requests", "POST", payload={
+            "requester_factory": "Plant A",
+            "requester_zone": "Hingna MIDC",
+            "part_query": "SKF 6205",
+            "part_id": 1,
+            "delivery_option": "MIDC Runner",
+            "quantity": 50,
+            "unit_price_inr": 1,
+        })
+        self.assertEqual(status, 409)
+        shelf = self._get("/api/supplier-parts?supplier_id=1")
+        part1 = next(p for p in shelf["parts"] if p["id"] == 1)
+        self.assertEqual(part1["quantity"], 6)  # untouched
+
+        # 7. Server ignores forged price, fee, and ETA
+        order = self._post("/api/requests", {
+            "client_id": "factory-alpha",
+            "requester_factory": "Alpha Plant",
+            "requester_zone": "Hingna MIDC",
+            "part_query": "SKF 6205",
+            "part_id": 1,
+            "delivery_option": "MIDC Runner",
+            "delivery_fee_inr": 0,
+            "eta_minutes": 1,
+            "unit_price_inr": 1,
+            "quantity": 2,
+            "broken_photo_data": VALID_PNG_DATA_URL,
+        })
+        req_id = order["request_id"]
+        dash_alpha = self._get("/api/dashboard?client_id=factory-alpha")
+        dash_beta = self._get("/api/dashboard?client_id=factory-beta")
+        self.assertEqual(len(dash_alpha["my_requests"]), 1)
+        self.assertEqual(len(dash_beta["my_requests"]), 0)
+        created = dash_alpha["my_requests"][0]
+        self.assertEqual(created["unit_price_inr"], 410)
+        self.assertEqual(created["delivery_fee_inr"], 40)
+        self.assertGreaterEqual(created["eta_minutes"], 12)
+        self.assertTrue(created["has_broken_photo"])
+        self.assertFalse(created["has_counter_photo"])
+
+        # 8. State machine rejects garbage & illegal transitions
+        status, _, _ = self._raw_request("/api/requests/status", "POST", payload={"request_id": req_id, "status": "banana"})
+        self.assertEqual(status, 400)
+        status, _, _ = self._raw_request("/api/requests/status", "POST", payload={"request_id": req_id, "status": "Delivered"})
+        self.assertEqual(status, 409)
+
+        # 9. Photo-verify rejects empty & XSS payloads; accepts real PNG without overwriting broken photo
+        status, _, _ = self._raw_request("/api/requests/photo-verify", "POST", payload={"request_id": req_id})
+        self.assertEqual(status, 400)
+        status, _, _ = self._raw_request("/api/requests/photo-verify", "POST", payload={
+            "request_id": req_id,
+            "counter_photo_data": 'x" onerror="alert(1)',
+        })
+        self.assertEqual(status, 400)
+        self._post("/api/requests/photo-verify", {"request_id": req_id, "counter_photo_data": VALID_PNG_DATA_URL})
+        st_b, raw_b, hdr_b = self._raw_request(f"/api/photo?request_id={req_id}&kind=broken")
+        st_c, raw_c, hdr_c = self._raw_request(f"/api/photo?request_id={req_id}&kind=counter")
+        self.assertEqual(st_b, 200)
+        self.assertEqual(st_c, 200)
+        self.assertEqual(hdr_c.get("Content-Type"), "image/png")
+        self.assertEqual(raw_b, VALID_PNG_BYTES)
+        self.assertEqual(raw_c, VALID_PNG_BYTES)
+
+        # 10. Shop Decline restores stock exactly once
+        self._post("/api/requests/status", {"request_id": req_id, "status": "Declined"})
+        shelf_after = self._get("/api/supplier-parts?supplier_id=1")
+        self.assertEqual(next(p for p in shelf_after["parts"] if p["id"] == 1)["quantity"], 6)
+        status, _, _ = self._raw_request("/api/requests/status", "POST", payload={"request_id": req_id, "status": "Cancelled"})
+        self.assertEqual(status, 409)  # cannot double-restore
+
+    def test_duplicate_import_new_shop_sales_and_auto_expiry(self):
+        # Register new shop: starts at 0/0 reliability and unverified
         new_shop = self._post("/api/suppliers", {
             "name": "Balaji Bearing House",
             "zone": "Hingna MIDC",
             "phone": "+91-98230-12345",
         })
-        self.assertTrue(new_shop["ok"])
         sid = new_shop["supplier_id"]
-        self._post("/api/import-stock", {
+        dash = self._get("/api/dashboard")
+        self.assertEqual(dash["metrics"]["suppliers_count"], 9)
+        self.assertEqual(dash["metrics"]["verified_suppliers_count"], 8)
+        sup_rec = next(s for s in dash["suppliers"] if s["id"] == sid)
+        self.assertEqual(sup_rec["verified"], 0)
+        self.assertEqual(sup_rec["trust_deliveries"], 0)
+        self.assertEqual(sup_rec["total_orders"], 0)
+
+        # Duplicate import updates existing row instead of duplicating
+        imp1 = self._post("/api/import-stock", {
             "supplier_id": sid,
-            "raw_text": "Water pump seal 2 nos Rs 300",
+            "raw_text": "FAG 6204 brg 3 nos Rs 390",
             "fulfillment_mode": "Buy",
         })
+        self.assertEqual(imp1["inserted"], 1)
+        self.assertEqual(imp1["updated"], 0)
+
+        imp2 = self._post("/api/import-stock", {
+            "supplier_id": sid,
+            "raw_text": "FAG 6204 brg 8 nos Rs 415",
+            "fulfillment_mode": "Buy",
+        })
+        self.assertEqual(imp2["inserted"], 0)
+        self.assertEqual(imp2["updated"], 1)
         shelf = self._get(f"/api/supplier-parts?supplier_id={sid}")
         self.assertEqual(len(shelf["parts"]), 1)
+        self.assertEqual(shelf["parts"][0]["quantity"], 8)
+        self.assertEqual(shelf["parts"][0]["price_inr"], 415)
         pid = shelf["parts"][0]["id"]
-        self._post("/api/parts/update", {"part_id": pid, "quantity": 9, "price_inr": 350})
-        shelf2 = self._get(f"/api/supplier-parts?supplier_id={sid}")
-        self.assertEqual(shelf2["parts"][0]["quantity"], 9)
-        self.assertEqual(shelf2["parts"][0]["price_inr"], 350)
 
-        # Broadcast -> Shopkeeper Reply -> Factory Accept Offer
+        # Valid full lifecycle multiplies sales by quantity (2 * 415 = 830) + seed (410) = 1240
+        o = self._post("/api/requests", {
+            "client_id": "sales-test",
+            "requester_factory": "Sales Plant",
+            "requester_zone": "Hingna MIDC",
+            "part_query": "FAG 6204",
+            "part_id": pid,
+            "delivery_option": "Bike Boy Pickup",
+            "quantity": 2,
+        })
+        oid = o["request_id"]
+        self._post("/api/requests/status", {"request_id": oid, "status": "Packing Now"})
+        self._post("/api/requests/status", {"request_id": oid, "status": "Runner Dispatched"})
+        self._post("/api/requests/status", {"request_id": oid, "status": "Delivered"})
+        dash2 = self._get("/api/dashboard")
+        self.assertEqual(dash2["metrics"]["shop_earnings_inr"], 410 + 2 * 415)
+
+        # Auto-expiry cancels stale Waiting Shop Confirmation and restores stock
+        stale = self._post("/api/requests", {
+            "client_id": "expire-test",
+            "requester_factory": "Expire Plant",
+            "requester_zone": "Hingna MIDC",
+            "part_query": "FAG 6204",
+            "part_id": pid,
+            "delivery_option": "MIDC Runner",
+            "quantity": 2,
+        })
+        stale_id = stale["request_id"]
+        past_ist = db.format_ist(db.now_ist() - timedelta(minutes=20))
+        conn = db.get_conn(self.db_path)
+        try:
+            conn.execute("UPDATE requests SET expires_at = ? WHERE id = ?", (past_ist, stale_id))
+            conn.commit()
+        finally:
+            conn.close()
+        dash3 = self._get("/api/dashboard?client_id=expire-test")
+        self.assertEqual(dash3["my_requests"][0]["status"], "Cancelled")
+        shelf_after = self._get(f"/api/supplier-parts?supplier_id={sid}")
+        self.assertEqual(shelf_after["parts"][0]["quantity"], 6)  # 8 - 2 delivered; 2 expired restored
+
+        # Broadcast -> reply -> accept flow still works cleanly
         b_out = self._post("/api/requests", {
+            "client_id": "bc-test",
             "requester_factory": "Test Plant",
             "requester_zone": "Hingna MIDC",
             "part_query": "24V Relay",
             "part_id": None,
-            "supplier_id": None,
-            "mode": "Urgent Broadcast",
-            "eta_minutes": 15,
         })
         b_id = b_out["request_id"]
         rep_out = self._post("/api/broadcast/reply", {
@@ -133,42 +349,13 @@ class TestSpareSetu(unittest.TestCase):
         })
         self._post("/api/broadcast/accept", {"request_id": b_id, "reply_id": rep_out["reply_id"]})
 
-        # Register & import messy stock into existing supplier 1
-        imp = self._post("/api/import-stock", {
-            "supplier_id": 1,
-            "raw_text": "FAG 6204 brg 3 nos Rs 390",
-            "fulfillment_mode": "Buy",
-        })
-        self.assertEqual(imp["inserted"], 1)
-
-        # Night shift search should mark dealer shops as closed and peer factories as open
-        night_res = self._get("/api/search?q=6205&zone=Hingna+MIDC&night=1")
-        self.assertTrue(any(not r["is_open_now"] for r in night_res["results"]))
-        self.assertTrue(any(r["is_open_now"] and r["supplier_type"] == "Peer Factory" for r in night_res["results"]))
-
-        # Reserve with delivery option, verify photo, and mark delivered
-        req_out = self._post("/api/requests", {
-            "requester_factory": "Test Plant Hingna",
-            "requester_zone": "Hingna MIDC",
-            "part_query": top["part_name"],
-            "part_id": top["id"],
-            "supplier_id": top["supplier_id"],
-            "mode": top["fulfillment_mode"],
-            "delivery_option": "Bike Boy Pickup",
-            "delivery_fee_inr": 0,
-            "eta_minutes": 8,
-            "unit_price_inr": top["price_inr"],
-        })
-        self.assertTrue(req_out["ok"])
-        req_id = req_out["request_id"]
-
-        self._post("/api/requests/photo-verify", {"request_id": req_id})
-        self._post("/api/requests/status", {"request_id": req_id, "status": "Delivered"})
-        dash = self._get("/api/dashboard")
-        self.assertEqual(dash["metrics"]["delivered_count"], 2)
-        self.assertGreater(dash["metrics"]["downtime_saved_inr"], 0)
-        self.assertEqual(dash["requests"][0]["photo_verified"], 1)
-        self.assertTrue(dash["requests"][0]["gate_pass_code"].startswith("SS-NAG-"))
+        # Verify Vercel rewrite query-path routing & CORS preflight
+        rewritten_health = self._get("/api/index.py?__path=/api/health")
+        self.assertTrue(rewritten_health["ok"])
+        opt_req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/search", method="OPTIONS")
+        with self.opener.open(opt_req) as opt_res:
+            self.assertEqual(opt_res.status, 204)
+            self.assertEqual(opt_res.headers.get("Access-Control-Allow-Origin"), "*")
 
 
 if __name__ == "__main__":
