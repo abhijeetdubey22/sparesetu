@@ -21,8 +21,14 @@ function getOrCreateClientId() {
 const CLIENT_ID = getOrCreateClientId();
 const DELIVERY_FEES = { "Bike Boy Pickup": 0, "MIDC Runner": 40, "Shop Delivery": 0 };
 
+function isIstNightNow() {
+  const now = new Date();
+  const istMins = (now.getUTCHours() * 60 + now.getUTCMinutes() + 330) % 1440;
+  return istMins >= 20 * 60 || istMins < 8 * 60;
+}
+
 let currentLang = "en";
-let nightShift = false;
+let nightShift = isIstNightNow();
 let nightShiftManual = false;
 let pendingOrder = null;
 let selectedQuickCat = "Bearing";
@@ -33,6 +39,7 @@ let lastPassText = "";
 let cachedSuppliers = {};
 let cachedRequests = {};
 let cachedParts = {};
+let draftQuotes = {};
 let toastTimer = null;
 
 const STATUS_LABELS = {
@@ -454,7 +461,7 @@ function renderResults(items) {
     cachedParts[item.id] = item;
     const isBorrow = item.fulfillment_mode === "Borrow & Replace";
     const isClosed = !item.is_open_now;
-    const priceTxt = isBorrow ? T("₹0 (Borrow)", "₹0 (उधार)") : `₹${item.price_inr}`;
+    const priceTxt = isBorrow ? T("₹0 (Borrow)", "₹0 (उधार)") : (item.price_inr > 0 ? `₹${item.price_inr}` : T("Price on call", "कीमत कॉल पर"));
     const timeTxt = isClosed ? T("Closed Now", "अभी बंद") : `Est. ~${item.eta_minutes} ${T("mins", "मिनट")}`;
     const freshTxt = item.freshness_label || T("Confirm first", "पुष्टि करें");
     const relTxt = formatReliability(item);
@@ -548,34 +555,39 @@ document.querySelectorAll("input[name='delivOpt']").forEach((r) => r.addEventLis
 $("btnCancelOrder").addEventListener("click", () => $("orderModal").classList.add("hidden"));
 
 $("btnConfirmOrder").addEventListener("click", async () => {
-  if (!pendingOrder) return;
+  if (!pendingOrder || $("btnConfirmOrder").disabled) return;
+  $("btnConfirmOrder").disabled = true;
   const opt = document.querySelector("input[name='delivOpt']:checked").value;
   const eta = pendingOrder.deliveryEtas?.[opt] ?? 18;
   const zone = $("zoneSelect").value;
   const fname = $("factoryNameInput").value.trim() || `Factory (${zone})`;
   const qty = Math.max(1, Number($("orderQtyInput").value) || 1);
-  const { ok } = await apiFetch("/api/requests", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      client_id: CLIENT_ID,
-      requester_factory: `${fname} (${zone})`,
-      requester_zone: zone,
-      part_query: pendingOrder.partName,
-      part_id: pendingOrder.partId,
-      mode: pendingOrder.mode,
-      delivery_option: opt,
-      quantity: qty,
-      downtime_cost_hr: Number($("downtimeRate").value) || 12000,
-      broken_photo_data: brokenPhotoData,
-    }),
-  });
-  $("orderModal").classList.add("hidden");
-  if (ok) {
-    brokenPhotoData = "";
-    $("brokenPhotoPreview").classList.add("hidden");
-    showToast(T(`Order placed! Est. ~${eta} mins.`, `ऑर्डर हो गया! लगभग ${eta} मिनट में आएगा।`));
-    setFactoryStep(3);
+  try {
+    const { ok } = await apiFetch("/api/requests", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        client_id: CLIENT_ID,
+        requester_factory: `${fname} (${zone})`,
+        requester_zone: zone,
+        part_query: pendingOrder.partName,
+        part_id: pendingOrder.partId,
+        mode: pendingOrder.mode,
+        delivery_option: opt,
+        quantity: qty,
+        downtime_cost_hr: Number($("downtimeRate").value) || 12000,
+        broken_photo_data: brokenPhotoData,
+      }),
+    });
+    $("orderModal").classList.add("hidden");
+    if (ok) {
+      brokenPhotoData = "";
+      $("brokenPhotoPreview").classList.add("hidden");
+      showToast(T(`Order placed! Est. ~${eta} mins.`, `ऑर्डर हो गया! लगभग ${eta} मिनट में आएगा।`));
+      setFactoryStep(3);
+    }
+  } finally {
+    $("btnConfirmOrder").disabled = false;
   }
 });
 
@@ -791,6 +803,9 @@ async function loadDashboard() {
 
   // Shopkeeper Orders (Filtered for active shop + open broadcasts)
   const sBox = $("shopOrdersList");
+  sBox.querySelectorAll("input[id^='quotePrice_']").forEach((inp) => {
+    draftQuotes[inp.id] = inp.value;
+  });
   sBox.innerHTML = !shopReqs.length
     ? `<div class="empty-note">${T("No orders for this shop yet.", "इस दुकान के लिए अभी कोई ऑर्डर नहीं है।")}</div>`
     : shopReqs.map((r) => {
@@ -809,7 +824,7 @@ async function loadDashboard() {
           ${renderPhotoPair(r)}
           <div class="btn-row">
             ${["Broadcast Sent", "Offer Received"].includes(r.status) && !alreadyReplied ? `
-              <input id="quotePrice_${r.id}" type="number" value="430" min="1" style="width:96px;min-height:44px;padding:6px 8px;" aria-label="Quote price" />
+              <input id="quotePrice_${r.id}" type="number" value="${esc(draftQuotes[`quotePrice_${r.id}`] ?? "430")}" min="1" oninput="draftQuotes[this.id]=this.value" style="width:96px;min-height:44px;padding:6px 8px;" aria-label="Quote price" />
               <button class="btn green sm" type="button" onclick="replyBroadcast(${r.id})">${T("YES, I HAVE IT", "हाँ, मेरे पास है")}</button>
             ` : (alreadyReplied && r.status === "Offer Received" ? `<span class="badge open">${T("Quote Sent — Waiting Factory", "कीमत भेजी गई")}</span>` : "")}
             ${r.status === "Waiting Shop Confirmation" ? `
@@ -1003,6 +1018,8 @@ setInterval(() => {
   if (document.hidden) return;
   const modalOpen = !$("orderModal").classList.contains("hidden") || !$("passModal").classList.contains("hidden");
   if (modalOpen) return;
+  const active = document.activeElement;
+  if (active && ($("shopOrdersList").contains(active) || $("myShelfList").contains(active))) return;
   const onFactoryOrders = currentScreen === "factory" && currentFactoryStep === 3;
   const onShopOrders = currentScreen === "shop" && $("sTabOrders").classList.contains("active");
   if (onFactoryOrders || onShopOrders) {

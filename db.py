@@ -14,7 +14,7 @@ from matcher import (
 )
 
 IST = timezone(timedelta(hours=5, minutes=30))
-CONFIRM_TIMEOUT_MINUTES = 15
+CONFIRM_TIMEOUT_MINUTES = 60
 
 ALLOWED_TRANSITIONS = {
     "Waiting Shop Confirmation": {"Packing Now", "Declined", "Cancelled"},
@@ -340,7 +340,7 @@ def search_parts(
         if mode_filter != "ALL" and item["fulfillment_mode"] != mode_filter:
             continue
         conf, is_sub = match_part_details(query, item)
-        if query.strip() and conf < 42:
+        if query.strip() and conf < 58:
             continue
         dist = haversine_km(r_lat, r_lon, item["lat"], item["lon"])
         eta = estimate_eta_minutes(dist)
@@ -499,6 +499,8 @@ def create_request(
             if resolved_mode == "Both":
                 resolved_mode = mode if mode in ("Buy", "Borrow & Replace") else "Buy"
             resolved_price = 0 if resolved_mode == "Borrow & Replace" else int(part_row["price_inr"])
+            if resolved_mode == "Buy" and resolved_price <= 0:
+                raise ConflictError("Price on call — please call the shop to confirm the price")
             resolved_query = part_query.strip() or part_row["part_name"]
             r_lat, r_lon = ZONE_COORDS[requester_zone]
             dist = haversine_km(r_lat, r_lon, part_row["lat"], part_row["lon"])
@@ -830,11 +832,11 @@ def get_dashboard_state(client_id: str = "", db_path: Optional[str] = None) -> D
         req["has_broken_photo"] = bool(req.get("has_broken_photo"))
         req["has_counter_photo"] = bool(req.get("has_counter_photo"))
 
-    my_requests = (
-        [r for r in requests if r.get("client_id") == client_id]
-        if client_id
-        else []
-    )
+    my_requests = []
+    for req in requests:
+        req_cid = req.pop("client_id", "")
+        if client_id and req_cid == client_id:
+            my_requests.append(req)
 
     today_ist = now_ist().strftime("%Y-%m-%d")
     delivered = [r for r in requests if r["status"] == "Delivered"]

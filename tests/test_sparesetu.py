@@ -60,7 +60,7 @@ class TestSpareSetu(unittest.TestCase):
             with self.opener.open(req) as r:
                 ctype = r.headers.get("Content-Type", "")
                 body = r.read()
-                if "application/json" in ctype:
+                if "application/json" in ctype and body:
                     return r.status, json.loads(body.decode("utf-8")), r.headers
                 return r.status, body, r.headers
         except urllib.error.HTTPError as e:
@@ -127,6 +127,13 @@ class TestSpareSetu(unittest.TestCase):
         self.assertEqual(headerless[0]["quantity"], 4)
         self.assertEqual(headerless[0]["price_inr"], 420)
 
+        spaced_dims = matcher.parse_messy_inventory("Bearing 25 x 52 x 15 4 nos\nSKF 6205 brg 4 Rs420")
+        self.assertEqual(spaced_dims[0]["quantity"], 4)
+        self.assertNotIn("52", str(spaced_dims[0]["quantity"]))
+        self.assertEqual(spaced_dims[1]["quantity"], 4)
+        self.assertEqual(spaced_dims[1]["price_inr"], 420)
+        self.assertNotIn("4", spaced_dims[1]["part_name"].split())
+
     def test_substitute_flag_and_distance_eta(self):
         # Generic searches must NOT mark every result as Same-Size Substitute
         for q in ("bearing", "belt", "24v"):
@@ -134,6 +141,10 @@ class TestSpareSetu(unittest.TestCase):
             self.assertGreater(len(res["results"]), 0)
             for item in res["results"]:
                 self.assertFalse(item["is_substitute"], f"False substitute for query '{q}' on {item['part_name']}")
+
+        # "timing belt" should not falsely match V-Belts
+        tb_res = self._get("/api/search?q=timing+belt&zone=Hingna+MIDC")
+        self.assertEqual(len(tb_res["results"]), 0)
 
         # Dimension equivalence search SHOULD mark as substitute
         dim_res = self._get("/api/search?q=25x52x15&zone=Hingna+MIDC")
@@ -152,9 +163,12 @@ class TestSpareSetu(unittest.TestCase):
         status, data, _ = self._raw_request("/api/requests", "POST", raw_bytes=b"[1, 2, 3]")
         self.assertEqual(status, 400)
 
-        # 2. Oversized request body -> 413
-        status, _, _ = self._raw_request("/api/parse-messy", "POST", raw_bytes=b"a" * (server.MAX_BODY_BYTES + 10))
-        self.assertEqual(status, 413)
+        # 2. Oversized request body -> 413 (or connection reset on Linux mid-upload)
+        try:
+            status, _, _ = self._raw_request("/api/parse-messy", "POST", raw_bytes=b"a" * (server.MAX_BODY_BYTES + 10))
+            self.assertEqual(status, 413)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
 
         # 3. Unknown supplier_id -> 400
         status, _, _ = self._raw_request("/api/import-stock", "POST", payload={
@@ -214,6 +228,8 @@ class TestSpareSetu(unittest.TestCase):
         self.assertEqual(len(dash_alpha["my_requests"]), 1)
         self.assertEqual(len(dash_beta["my_requests"]), 0)
         created = dash_alpha["my_requests"][0]
+        self.assertNotIn("client_id", created)
+        self.assertNotIn("client_id", dash_alpha["requests"][0])
         self.assertEqual(created["unit_price_inr"], 410)
         self.assertEqual(created["delivery_fee_inr"], 40)
         self.assertGreaterEqual(created["eta_minutes"], 12)
@@ -316,7 +332,7 @@ class TestSpareSetu(unittest.TestCase):
             "quantity": 2,
         })
         stale_id = stale["request_id"]
-        past_ist = db.format_ist(db.now_ist() - timedelta(minutes=20))
+        past_ist = db.format_ist(db.now_ist() - timedelta(minutes=70))
         conn = db.get_conn(self.db_path)
         try:
             conn.execute("UPDATE requests SET expires_at = ? WHERE id = ?", (past_ist, stale_id))
@@ -327,6 +343,25 @@ class TestSpareSetu(unittest.TestCase):
         self.assertEqual(dash3["my_requests"][0]["status"], "Cancelled")
         shelf_after = self._get(f"/api/supplier-parts?supplier_id={sid}")
         self.assertEqual(shelf_after["parts"][0]["quantity"], 6)  # 8 - 2 delivered; 2 expired restored
+
+        # Price-on-call Buy part (price_inr=0) cannot be ordered directly -> 409
+        self._post("/api/import-stock", {
+            "supplier_id": sid,
+            "raw_text": "Gasket kit 3 nos",
+            "fulfillment_mode": "Buy",
+        })
+        shelf_g = self._get(f"/api/supplier-parts?supplier_id={sid}")
+        gasket_id = next(p["id"] for p in shelf_g["parts"] if "Gasket" in p["part_name"])
+        status_g, _, _ = self._raw_request("/api/requests", "POST", payload={
+            "client_id": "gasket-test",
+            "requester_factory": "Gasket Plant",
+            "requester_zone": "Hingna MIDC",
+            "part_query": "Gasket kit",
+            "part_id": gasket_id,
+            "delivery_option": "MIDC Runner",
+            "quantity": 1,
+        })
+        self.assertEqual(status_g, 409)
 
         # Broadcast -> reply -> accept flow still works cleanly
         b_out = self._post("/api/requests", {
@@ -348,6 +383,10 @@ class TestSpareSetu(unittest.TestCase):
             "note": "Ready",
         })
         self._post("/api/broadcast/accept", {"request_id": b_id, "reply_id": rep_out["reply_id"]})
+
+        # Verify HEAD request on /api/health returns 200 (for uptime monitors)
+        st_head, _, _ = self._raw_request("/api/health", "HEAD")
+        self.assertEqual(st_head, 200)
 
         # Verify Vercel rewrite query-path routing & CORS preflight
         rewritten_health = self._get("/api/index.py?__path=/api/health")

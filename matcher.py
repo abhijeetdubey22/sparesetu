@@ -65,7 +65,7 @@ _PRICE_RE = re.compile(
 )
 _QTY_RE = re.compile(
     r"(?:^|[\s,\-|;/])(?:qty[:\s]*)?(\d{1,4})\s*(?:nos\.?|pcs\.?|pc\.?|units?|ea\.?)(?=$|[\s,\-|;/])"
-    r"|(?:^|[\s,\-|;/])x\s*(\d{1,4})(?=$|[\s,\-|;/])",
+    r"|(?:^|[\s,\-|;/])(?<!\d\s)x\s*(\d{1,4})(?!\s*x)(?=$|[\s,\-|;/])",
     re.I,
 )
 
@@ -94,7 +94,9 @@ def estimate_delivery_eta(distance_km: float, delivery_option: str) -> int:
 
 def normalize_text(raw: str) -> str:
     """Expand common Indian workshop/storekeeper abbreviations for matching."""
-    tokens = re.split(r"[\s,/|]+", raw.lower().strip())
+    compact_dims = re.sub(r"(\d)\s*[xX]\s*(\d)", r"\1x\2", raw.lower().strip())
+    compact_dims = re.sub(r"(\d)\s*[xX]\s*(\d)", r"\1x\2", compact_dims)
+    tokens = re.split(r"[\s,/|]+", compact_dims)
     expanded = [ABBREV_MAP.get(t, t) for t in tokens if t]
     return " ".join(expanded)
 
@@ -224,6 +226,12 @@ def parse_messy_inventory(raw_text: str) -> List[Dict]:
                 ln_wo_qty = tm.group(1).strip()
                 qty = int(tm.group(2))
                 price = int(tm.group(3).replace(",", ""))
+        elif pm and not qm:
+            # Handle trailing bare qty before price, e.g. "SKF 6205 brg 4 Rs420"
+            bm = re.search(r"(?:^|[\s,\-|;/])(\d{1,2})\s*$", ln_wo_qty)
+            if bm:
+                qty = int(bm.group(1))
+                ln_wo_qty = ln_wo_qty[:bm.start()].strip()
 
         part_display = _clean_display_name(ln_wo_qty)
         if not part_display:

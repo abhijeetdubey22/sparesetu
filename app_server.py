@@ -79,15 +79,45 @@ class handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
-    def _send_json(self, payload, status: int = 200):
+    def _send_json(self, payload, status: int = 200, close: bool = False):
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        if close:
+            self.send_header("Connection", "close")
+            self.close_connection = True
         self._send_cors_headers()
         self.end_headers()
         self.wfile.write(body)
+
+    def do_HEAD(self):
+        try:
+            _ensure_db()
+            path, _ = self._resolve_path_and_qs()
+            if path == "/api/health":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self._send_cors_headers()
+                self.end_headers()
+                return
+            rel = "index.html" if path in ("/", "/server.py", "/api/index.py") else path.lstrip("/")
+            target = os.path.realpath(os.path.join(STATIC_DIR, rel))
+            if os.path.commonpath([STATIC_DIR, target]) != STATIC_DIR or not os.path.isfile(target):
+                self.send_response(404)
+                self.end_headers()
+                return
+            ctype, _ = mimetypes.guess_type(target)
+            self.send_response(200)
+            self.send_header("Content-Type", ctype or "application/octet-stream")
+            self.send_header("Content-Length", str(os.path.getsize(target)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+        except Exception:
+            self.send_response(500)
+            self.end_headers()
 
     def do_OPTIONS(self):
         self.send_response(204)
@@ -206,7 +236,7 @@ class handler(BaseHTTPRequestHandler):
             try:
                 body = self._read_json()
             except PayloadTooLargeError as exc:
-                self._send_json({"error": str(exc)}, status=413)
+                self._send_json({"error": str(exc)}, status=413, close=True)
                 return
             except (ValueError, UnicodeDecodeError) as exc:
                 self._send_json({"error": f"Invalid JSON body: {exc}"}, status=400)
