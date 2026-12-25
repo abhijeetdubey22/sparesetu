@@ -180,8 +180,8 @@ def init_db(db_path: Optional[str] = None, seed: bool = True) -> None:
         _ensure_column(conn, "requests", "return_due", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "requests", "expires_at", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "requests", "gate_pass_code", "TEXT NOT NULL DEFAULT ''")
-    _ensure_column(conn, "requests", "lockbox_pin", "TEXT NOT NULL DEFAULT ''")
-    _ensure_column(conn, "requests", "escalated_supervisor", "INTEGER NOT NULL DEFAULT 0")
+        _ensure_column(conn, "requests", "lockbox_pin", "TEXT NOT NULL DEFAULT ''")
+        _ensure_column(conn, "requests", "escalated_supervisor", "INTEGER NOT NULL DEFAULT 0")
         conn.commit()
 
         if seed:
