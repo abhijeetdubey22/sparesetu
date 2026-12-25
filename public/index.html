@@ -58,6 +58,17 @@
         </button>
       </div>
 
+      <div class="night-sos-banner">
+        <button id="pickNightSos" class="night-sos-card" type="button">
+          <div class="ns-badge-pill" data-i18n="nsPill">11 PM · STORE CLOSED?</div>
+          <div class="ns-copy">
+            <strong data-i18n="nsBannerTitle">Night SOS — Scan Machine QR &amp; Unlock Emergency Box</strong>
+            <span data-i18n="nsBannerSub">Checks 4 places in order · Supervisor PIN (works offline) · 5-min Head Engineer escalation · Monday report</span>
+          </div>
+          <span class="ns-go" data-i18n="nsStart">Open Night SOS →</span>
+        </button>
+      </div>
+
       <div class="trust-strip">
         <div class="trust-pill">
           <strong data-i18n="trust1T">Works on Paper &amp; WhatsApp</strong>
@@ -77,6 +88,113 @@
         <button id="pickJudge" class="judge-link-btn" type="button" data-i18n="judgeBtn">
           View Impact, Hingna→MIHAN Scale &amp; Messy-Data Demo (For Judges) →
         </button>
+      </div>
+    </section>
+
+    <!-- ==================== NIGHT SOS FLOW ==================== -->
+    <section id="screen-night-sos" class="screen">
+      <div class="guide-bar">
+        <button class="back-btn" id="btnNsBack" type="button" data-i18n="homeBtn">← Home</button>
+        <span class="badge borrow" id="nsOfflineBadge">Online · Synced</span>
+      </div>
+
+      <div class="shop-tabs">
+        <button id="nsTabSos" class="shop-tab active" type="button" data-i18n="nsTabSos">1. Scan QR &amp; 4-Tier SOS</button>
+        <button id="nsTabReport" class="shop-tab" type="button" data-i18n="nsTabReport">2. Monday Morning Report</button>
+      </div>
+
+      <!-- NIGHT SOS PANE -->
+      <div id="ns-pane-sos" class="step-pane active">
+        <div class="card-box" style="margin-bottom:12px;">
+          <h2 data-i18n="nsTitle">Night SOS: Scan Machine QR Sticker</h2>
+          <p class="muted" data-i18n="nsSub">Store closed? Pick a machine QR sticker below or type its code to check 4 places in order.</p>
+
+          <div class="ns-qr-pills">
+            <button class="qcat active" data-qr="PACK-LINE-02" type="button">QR: PACK-LINE-02<br/><small>6205-2Z Bearing</small></button>
+            <button class="qcat" data-qr="CONV-BELT-07" type="button">QR: CONV-BELT-07<br/><small>B-52 V-Belt</small></button>
+            <button class="qcat" data-qr="COMP-AIR-01" type="button">QR: COMP-AIR-01<br/><small>24V Solenoid Valve</small></button>
+          </div>
+
+          <div class="form-row" style="margin-top:12px;">
+            <div class="field">
+              <label for="nsQrInput" data-i18n="nsQrLbl">Machine QR Code</label>
+              <input id="nsQrInput" type="text" value="PACK-LINE-02" />
+            </div>
+            <div class="field grow">
+              <label for="nsPartOverride" data-i18n="nsPartLbl">Or Override Part Name / Code (Optional)</label>
+              <input id="nsPartOverride" type="text" placeholder="Leave blank to use machine's critical part..." />
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button id="btnNsCheck" class="btn primary full" type="button" data-i18n="nsCheckBtn">Check 4 Places in Order →</button>
+          </div>
+
+          <details class="notebook-box">
+            <summary data-i18n="nsQrStickers">View Printable QR Sticker Links</summary>
+            <div class="muted" style="margin-top:6px;">
+              Print &amp; stick on each machine — scanning opens SpareSetu directly on that machine:<br/>
+              <code>?machine=PACK-LINE-02</code> · <code>?machine=CONV-BELT-07</code> · <code>?machine=COMP-AIR-01</code>
+            </div>
+          </details>
+        </div>
+
+        <div id="nsCascadeOut" class="requests-list"></div>
+
+        <!-- Supervisor PIN & 5-Min Escalation Box -->
+        <div id="nsPinBox" class="card-box hidden" style="margin-top:12px; border:2px solid #F59E0B;">
+          <div class="req-top">
+            <div>
+              <h2 style="margin:0;" data-i18n="nsPinTitle">Night Supervisor PIN / Escalation</h2>
+              <div id="nsEventMeta" class="part-meta"></div>
+            </div>
+            <span id="nsTimerPill" class="badge borrow">05:00</span>
+          </div>
+
+          <div id="nsPinControls" style="margin-top:10px;">
+            <div class="form-row">
+              <div class="field grow">
+                <label for="nsPinInput" data-i18n="nsPinLbl">Enter Supervisor PIN (Works Even Offline · Demo PIN: 2407)</label>
+                <input id="nsPinInput" type="password" inputmode="numeric" maxlength="8" placeholder="2407" />
+              </div>
+            </div>
+            <div class="btn-row">
+              <button id="btnNsUnlock" class="btn green grow-btn" type="button" data-i18n="nsUnlockBtn">Unlock Locked Box ✓</button>
+              <button id="btnNsSimulateTimeout" class="btn warn sm" type="button" data-i18n="nsSimTimeoutBtn">Simulate 5-Min Timeout</button>
+            </div>
+          </div>
+
+          <div id="nsEscalatedBox" class="hidden" style="margin-top:12px; background:#FEF2F2; border:1px solid #FECACA; border-radius:10px; padding:12px;">
+            <strong style="color:#991B1B;" data-i18n="nsEscTitle">No Supervisor Reply in 5 Mins — Calling Head Engineer!</strong>
+            <div class="btn-row">
+              <a id="nsHeadEngCall" class="call-link" href="tel:+91-98230-90001" data-i18n="nsCallEng">Call Head Engineer</a>
+              <button id="btnNsEngApprove" class="btn green grow-btn" type="button" data-i18n="nsEngApproveBtn">Head Engineer Approve ✓</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- MONDAY MORNING REPORT PANE -->
+      <div id="ns-pane-report" class="step-pane">
+        <div class="card-box" style="margin-bottom:12px;">
+          <div class="board-header">
+            <h2 data-i18n="nsMonTitle">Monday Morning — Store In-Charge Report</h2>
+            <button id="btnNsRefreshReport" class="btn ghost sm" type="button" data-i18n="refreshBtn">Refresh</button>
+          </div>
+          <p class="muted" data-i18n="nsMonSub">Full overnight log of parts taken from the Emergency Box or idle machines, plus ready reorder list.</p>
+          <div id="nsBoxStatusList" class="shelf-list" style="margin-bottom:12px;"></div>
+          <h3 style="margin:12px 0 8px; font-size:15px;" data-i18n="nsReorderTitle">Ready Reorder List</h3>
+          <div id="nsReorderList" class="shelf-list"></div>
+          <div class="btn-row">
+            <button id="btnNsCopyReorder" class="btn ghost sm" type="button" data-i18n="nsCopyReorderBtn">Copy Reorder List for WhatsApp</button>
+            <button id="btnNsReplenish" class="btn green grow-btn" type="button" data-i18n="nsReplenishBtn">Mark Replenished &amp; Restock Box ✓</button>
+          </div>
+        </div>
+
+        <div class="card-box">
+          <h3 style="margin:0 0 8px; font-size:15px;" data-i18n="nsEventsTitle">Overnight Night SOS Events</h3>
+          <div id="nsEventsList" class="shelf-list"></div>
+        </div>
       </div>
     </section>
 

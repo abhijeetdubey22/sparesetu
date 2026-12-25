@@ -396,6 +396,57 @@ class TestSpareSetu(unittest.TestCase):
             self.assertEqual(opt_res.status, 204)
             self.assertEqual(opt_res.headers.get("Access-Control-Allow-Origin"), "*")
 
+    def test_night_sos_cascade_pin_escalation_and_monday_report(self):
+        # 1. Scan QR PACK-LINE-02 -> Tier 1 Locked Box + Tier 3 Idle Machine + Tier 4 Open Factory
+        c1 = self._get("/api/night-sos/cascade?qr=PACK-LINE-02")
+        self.assertEqual(c1["machine"]["qr_code"], "PACK-LINE-02")
+        self.assertGreater(len(c1["tier1_locked_box"]), 0)
+        self.assertGreater(len(c1["tier3_idle_machine"]), 0)
+        self.assertGreater(len(c1["tier4_open_factory"]), 0)
+        box_item = c1["tier1_locked_box"][0]
+
+        # 2. Create Night SOS event & test wrong PIN -> 403, correct PIN -> 200 + decrements box
+        ev = self._post("/api/night-sos/request", {
+            "machine_qr": "PACK-LINE-02",
+            "part_query": box_item["part_name"],
+            "part_code": box_item["part_code"],
+            "tier_used": "1_LOCKED_BOX",
+            "source_label": box_item["box_name"],
+            "box_item_id": box_item["id"],
+            "quantity": 1,
+            "unit_price_inr": box_item["unit_price_inr"],
+        })
+        ev_id = ev["event_id"]
+
+        st_bad, _, _ = self._raw_request("/api/night-sos/unlock", "POST", payload={"event_id": ev_id, "pin": "0000"})
+        self.assertEqual(st_bad, 403)
+
+        unlock = self._post("/api/night-sos/unlock", {"event_id": ev_id, "pin": "2407"})
+        self.assertEqual(unlock["status"], "UNLOCKED")
+
+        # 3. Escalation -> Head Engineer approval for Tier 3 Idle Machine
+        ev2 = self._post("/api/night-sos/request", {
+            "machine_qr": "PACK-LINE-02",
+            "part_query": c1["tier3_idle_machine"][0]["critical_part_name"],
+            "part_code": c1["tier3_idle_machine"][0]["critical_part_code"],
+            "tier_used": "3_IDLE_MACHINE",
+            "source_label": c1["tier3_idle_machine"][0]["machine_name"],
+            "quantity": 1,
+        })
+        esc_res = self._post("/api/night-sos/escalate", {"event_id": ev2["event_id"]})
+        self.assertEqual(esc_res["status"], "ESCALATED_HEAD_ENG")
+        app_res = self._post("/api/night-sos/engineer-approve", {"event_id": ev2["event_id"]})
+        self.assertEqual(app_res["status"], "ENGINEER_APPROVED")
+
+        # 4. Monday Morning Report shows reorder items, and replenish restocks box
+        rep = self._get("/api/night-sos/report")
+        self.assertGreater(len(rep["reorder_list"]), 0)
+        self.assertEqual(len(rep["events"]), 2)
+        self._post("/api/night-sos/replenish", {})
+        rep2 = self._get("/api/night-sos/report")
+        for b in rep2["box_items"]:
+            self.assertGreaterEqual(b["quantity"], b["min_threshold"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

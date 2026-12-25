@@ -188,6 +188,17 @@ class handler(BaseHTTPRequestHandler):
                 self._send_json({"parts": db.get_supplier_parts(sid)})
                 return
 
+            if path == "/api/night-sos/cascade":
+                qr = qs.get("qr", [""])[0]
+                q = qs.get("q", [""])[0]
+                zone = qs.get("zone", ["Hingna MIDC"])[0]
+                self._send_json(db.night_sos_cascade(machine_qr=qr, part_query=q, zone=zone))
+                return
+
+            if path == "/api/night-sos/report":
+                self._send_json(db.get_night_sos_report())
+                return
+
             if path == "/api/photo":
                 req_id = int(qs.get("request_id", [""])[0])
                 kind = qs.get("kind", ["counter"])[0]
@@ -363,7 +374,44 @@ class handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "reply_id": reply_id})
                 return
 
+            if path == "/api/night-sos/request":
+                box_id = body.get("box_item_id")
+                res = db.create_night_sos_event(
+                    machine_qr=str(body.get("machine_qr", "")),
+                    part_query=str(body.get("part_query", "")),
+                    tier_used=str(body.get("tier_used", "1_LOCKED_BOX")),
+                    source_label=str(body.get("source_label", "Main Gate Night SOS Box #1")),
+                    part_code=str(body.get("part_code", "")),
+                    box_item_id=int(box_id) if box_id is not None and box_id != "" else None,
+                    quantity=int(body.get("quantity", 1)),
+                    unit_price_inr=int(body.get("unit_price_inr", 0)),
+                )
+                self._send_json({"ok": True, **res})
+                return
+
+            if path == "/api/night-sos/unlock":
+                ev_id = int(body.get("event_id"))
+                pin = str(body.get("pin", ""))
+                self._send_json(db.unlock_night_sos_box(ev_id, pin))
+                return
+
+            if path == "/api/night-sos/escalate":
+                ev_id = int(body.get("event_id"))
+                self._send_json(db.escalate_night_sos_event(ev_id))
+                return
+
+            if path == "/api/night-sos/engineer-approve":
+                ev_id = int(body.get("event_id"))
+                self._send_json(db.engineer_approve_night_sos(ev_id))
+                return
+
+            if path == "/api/night-sos/replenish":
+                self._send_json(db.replenish_night_sos_box())
+                return
+
             self._send_json({"error": f"Unknown API endpoint: {path}"}, status=404)
+        except PermissionError as exc:
+            self._send_json({"error": str(exc)}, status=403)
         except db.ConflictError as exc:
             self._send_json({"error": str(exc)}, status=409)
         except LookupError as exc:

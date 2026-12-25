@@ -41,6 +41,9 @@ let cachedRequests = {};
 let cachedParts = {};
 let draftQuotes = {};
 let toastTimer = null;
+let nsActiveEvent = null;
+let nsTimerHandle = null;
+let nsPinHash = safeGet("sparesetu_ns_pin_hash") || "9c6be31260454e5d2a7c8be4b7f826444c19a6e8274a34f570d1cb5e1c3f1d09";
 
 const STATUS_LABELS = {
   "Waiting Shop Confirmation": ["Waiting Shop Confirmation", "दुकान की पुष्टि बाकी"],
@@ -139,6 +142,31 @@ const I18N = {
     jRunParseBtn: "Run Messy-Data Parser",
     jAllOrdersTitle: "All Demo Orders (Cluster Overview)",
     jAllOrdersSub: "Read-only overview across all factories for judges (individual phones only manage their own orders):",
+    nsPill: "11 PM · STORE CLOSED?",
+    nsBannerTitle: "Night SOS — Scan Machine QR & Unlock Emergency Box",
+    nsBannerSub: "Checks 4 places in order · Supervisor PIN (works offline) · 5-min Head Engineer escalation · Monday report",
+    nsStart: "Open Night SOS →",
+    nsTabSos: "1. Scan QR & 4-Tier SOS",
+    nsTabReport: "2. Monday Morning Report",
+    nsTitle: "Night SOS: Scan Machine QR Sticker",
+    nsSub: "Store closed? Pick a machine QR sticker below or type its code to check 4 places in order.",
+    nsQrLbl: "Machine QR Code",
+    nsPartLbl: "Or Override Part Name / Code (Optional)",
+    nsCheckBtn: "Check 4 Places in Order →",
+    nsQrStickers: "View Printable QR Sticker Links",
+    nsPinTitle: "Night Supervisor PIN / Escalation",
+    nsPinLbl: "Enter Supervisor PIN (Works Even Offline · Demo PIN: 2407)",
+    nsUnlockBtn: "Unlock Locked Box ✓",
+    nsSimTimeoutBtn: "Simulate 5-Min Timeout",
+    nsEscTitle: "No Supervisor Reply in 5 Mins — Calling Head Engineer!",
+    nsCallEng: "Call Head Engineer",
+    nsEngApproveBtn: "Head Engineer Approve ✓",
+    nsMonTitle: "Monday Morning — Store In-Charge Report",
+    nsMonSub: "Full overnight log of parts taken from the Emergency Box or idle machines, plus ready reorder list.",
+    nsReorderTitle: "Ready Reorder List",
+    nsCopyReorderBtn: "Copy Reorder List for WhatsApp",
+    nsReplenishBtn: "Mark Replenished & Restock Box ✓",
+    nsEventsTitle: "Overnight Night SOS Events",
     modalDelivTitle: "Choose Delivery & Time",
     deliv1S: "Shop packs it now; your boy picks up at counter.",
     deliv2S: "Runner brings it to your factory gate.",
@@ -234,6 +262,31 @@ const I18N = {
     jRunParseBtn: "पार्सर चलाएं",
     jAllOrdersTitle: "सभी डेमो ऑर्डर (क्लस्टर अवलोकन)",
     jAllOrdersSub: "जजों के लिए सभी फैक्ट्रियों का रीड-ओनली विवरण:",
+    nsPill: "रात 11 बजे · स्टोर बंद?",
+    nsBannerTitle: "नाइट SOS — मशीन QR स्कैन करें और इमरजेंसी बॉक्स खोलें",
+    nsBannerSub: "4 जगह क्रम से जांच · सुपरवाइजर PIN (बिना इंटरनेट भी चले) · 5 मिनट में हेड इंजीनियर कॉल · सोमवार रिपोर्ट",
+    nsStart: "नाइट SOS खोलें →",
+    nsTabSos: "1. QR स्कैन और 4-स्टेप जांच",
+    nsTabReport: "2. सोमवार सुबह की रिपोर्ट",
+    nsTitle: "नाइट SOS: मशीन QR स्टिकर स्कैन करें",
+    nsSub: "स्टोर बंद है? नीचे मशीन चुनें या QR कोड डालकर 4 जगह क्रम से जांचें।",
+    nsQrLbl: "मशीन QR कोड",
+    nsPartLbl: "या पार्ट का नाम / नंबर लिखें (वैकल्पिक)",
+    nsCheckBtn: "4 जगह क्रम से जांचें →",
+    nsQrStickers: "प्रिंट करने योग्य QR स्टिकर लिंक देखें",
+    nsPinTitle: "नाइट सुपरवाइजर PIN / एस्केलेशन",
+    nsPinLbl: "सुपरवाइजर PIN डालें (ऑफलाइन भी चलेगा · डेमो PIN: 2407)",
+    nsUnlockBtn: "लॉक बॉक्स खोलें ✓",
+    nsSimTimeoutBtn: "5-मिनट टाइमआउट दिखाएं",
+    nsEscTitle: "5 मिनट में जवाब नहीं — हेड इंजीनियर को कॉल करें!",
+    nsCallEng: "हेड इंजीनियर को कॉल",
+    nsEngApproveBtn: "हेड इंजीनियर मंजूरी ✓",
+    nsMonTitle: "सोमवार सुबह — स्टोर इंचार्ज रिपोर्ट",
+    nsMonSub: "रात में इमरजेंसी बॉक्स या खाली मशीन से लिए गए पार्ट्स और तैयार ऑर्डर लिस्ट।",
+    nsReorderTitle: "तैयार री-ऑर्डर लिस्ट",
+    nsCopyReorderBtn: "व्हाट्सएप के लिए लिस्ट कॉपी करें",
+    nsReplenishBtn: "स्टॉक भर दिया गया ✓",
+    nsEventsTitle: "रात के नाइट SOS इवेंट्स",
     modalDelivTitle: "डिलीवरी और समय चुनें",
     deliv1S: "दुकान अभी पैक करेगी; आपका लड़का काउंटर से लेगा।",
     deliv2S: "रनर आपके फैक्ट्री गेट तक पहुंचाएगा।",
@@ -1035,6 +1088,294 @@ setInterval(() => {
 
 applyLanguage();
 loadDashboard();
+
+// ==================== NIGHT SOS (11 PM EMERGENCY FLOW) ====================
+async function sha256Hex(str) {
+  if (window.crypto && crypto.subtle) {
+    const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(str));
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  return "";
+}
+
+function updateOnlineBadge() {
+  const badge = $("nsOfflineBadge");
+  if (!badge) return;
+  const online = navigator.onLine !== false;
+  badge.textContent = online ? T("Online · Synced", "ऑनलाइन · सिंक") : T("Offline · PIN Still Works", "ऑफलाइन · PIN अभी भी काम करेगा");
+  badge.className = `badge ${online ? "buy" : "borrow"}`;
+}
+window.addEventListener("online", async () => {
+  updateOnlineBadge();
+  const queued = safeGet("sparesetu_ns_offline_queue");
+  if (queued) {
+    try {
+      const items = JSON.parse(queued);
+      for (const item of items) {
+        await apiFetch("/api/night-sos/unlock", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(item),
+        });
+      }
+      safeSet("sparesetu_ns_offline_queue", "");
+      showToast(T("Offline Night SOS unlock synced!", "ऑफलाइन अनलॉक सिंक हो गया!"));
+    } catch { /* retry next time */ }
+  }
+});
+window.addEventListener("offline", updateOnlineBadge);
+
+$("pickNightSos").addEventListener("click", () => {
+  showScreen("night-sos");
+  updateOnlineBadge();
+  runNightSosCascade();
+});
+$("btnNsBack").addEventListener("click", () => showScreen("welcome"));
+$("nsTabSos").addEventListener("click", () => {
+  $("nsTabSos").classList.add("active"); $("nsTabReport").classList.remove("active");
+  $("ns-pane-sos").classList.add("active"); $("ns-pane-report").classList.remove("active");
+});
+$("nsTabReport").addEventListener("click", () => {
+  $("nsTabReport").classList.add("active"); $("nsTabSos").classList.remove("active");
+  $("ns-pane-report").classList.add("active"); $("ns-pane-sos").classList.remove("active");
+  loadNightSosReport();
+});
+
+document.querySelectorAll(".ns-qr-pills .qcat").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".ns-qr-pills .qcat").forEach((x) => x.classList.remove("active"));
+    btn.classList.add("active");
+    $("nsQrInput").value = btn.dataset.qr;
+    $("nsPartOverride").value = "";
+    runNightSosCascade();
+  });
+});
+$("btnNsCheck").addEventListener("click", runNightSosCascade);
+
+async function runNightSosCascade() {
+  const qr = $("nsQrInput").value.trim();
+  const q = $("nsPartOverride").value.trim();
+  const zone = $("zoneSelect") ? $("zoneSelect").value : "Hingna MIDC";
+  const { ok, data } = await apiFetch(`/api/night-sos/cascade?qr=${encodeURIComponent(qr)}&q=${encodeURIComponent(q)}&zone=${encodeURIComponent(zone)}`);
+  if (!ok) return;
+  if (data.pin_hash_sha256) {
+    nsPinHash = data.pin_hash_sha256;
+    safeSet("sparesetu_ns_pin_hash", nsPinHash);
+  }
+  const m = data.machine;
+  const header = m
+    ? `<div class="shelf-item" style="background:#EFF6FF;border-color:#BFDBFE;">
+         <div><strong>${esc(m.machine_name)}</strong> (<code>${esc(m.qr_code)}</code>) · ${esc(m.zone)}<br/><small>${T("Needs:", "जरूरी पार्ट:")} <strong>${esc(m.critical_part_name)}</strong></small></div>
+         <span class="badge open">${esc(data.query)}</span>
+       </div>`
+    : "";
+
+  const t1 = data.tier1_locked_box || [];
+  const t2 = data.tier2_matching_part || [];
+  const t3 = data.tier3_idle_machine || [];
+  const t4 = data.tier4_open_factory || [];
+
+  $("nsCascadeOut").innerHTML = header + [
+    `<article class="req-card tier-card t1">
+      <div class="req-top"><strong>1. ${T("Emergency Locked Box", "इमरजेंसी लॉक बॉक्स")}</strong><span class="badge ${t1.length ? "buy" : "closed"}">${t1.length ? T("Available", "उपलब्ध") : T("Not in Box", "बॉक्स में नहीं")}</span></div>
+      ${t1.length ? t1.map((b) => `
+        <div class="shelf-item">
+          <div><strong>${esc(b.part_name)}</strong> · ${esc(b.box_name)}<br/><small>${T("Qty:", "मात्रा:")} ${b.quantity} · ₹${b.unit_price_inr}</small></div>
+          <button class="btn green sm" type="button" onclick="startNightSosPin('${esc(qr || "FLOOR")}', '${esc(b.part_name)}', '${esc(b.part_code)}', '1_LOCKED_BOX', '${esc(b.box_name)}', ${b.id}, ${b.unit_price_inr})">${T("Use Box + Supervisor PIN", "बॉक्स खोलें (PIN)")}</button>
+        </div>`).join("") : `<div class="muted" style="margin:0;">${T("Exact part not in locked box — checking Tier 2.", "बॉक्स में नहीं है — अगला विकल्प देखें।")}</div>`}
+    </article>`,
+    `<article class="req-card tier-card t2">
+      <div class="req-top"><strong>2. ${T("Matching / Substitute Part", "मिलता-जुलता / विकल्प पार्ट")}</strong><span class="badge ${t2.length ? "open" : "closed"}">${t2.length ? T("Match Found", "विकल्प मिला") : T("None", "नहीं")}</span></div>
+      ${t2.length ? t2.map((b) => `
+        <div class="shelf-item">
+          <div><strong>${esc(b.part_name)}</strong> · ${esc(b.source_type || b.box_name)}<br/><small>${T("Qty:", "मात्रा:")} ${b.quantity} · ₹${b.unit_price_inr || b.price_inr || 0}</small></div>
+          <button class="btn primary sm" type="button" onclick="startNightSosPin('${esc(qr || "FLOOR")}', '${esc(b.part_name)}', '${esc(b.part_code)}', '2_MATCHING_PART', '${esc(b.source_type || b.box_name)}', ${b.box_name ? b.id : "null"}, ${b.unit_price_inr || b.price_inr || 0})">${T("Select Substitute", "यह विकल्प चुनें")}</button>
+        </div>`).join("") : `<div class="muted" style="margin:0;">${T("No substitute needed or found.", "कोई विकल्प नहीं।")}</div>`}
+    </article>`,
+    `<article class="req-card tier-card t3">
+      <div class="req-top"><strong>3. ${T("Idle Machine (Only If Engineer Approves)", "खाली मशीन (इंजीनियर की मंजूरी पर)")}</strong><span class="badge ${t3.length ? "borrow" : "closed"}">${t3.length ? T("Needs Engineer OK", "इंजीनियर मंजूरी जरूरी") : T("No Idle Match", "कोई खाली मशीन नहीं")}</span></div>
+      ${t3.length ? t3.map((im) => `
+        <div class="shelf-item">
+          <div><strong>${esc(im.machine_name)}</strong> (<code>${esc(im.qr_code)}</code> · IDLE)<br/><small>${esc(im.critical_part_name)}</small></div>
+          <button class="btn warn sm" type="button" onclick="startNightSosPin('${esc(qr || "FLOOR")}', '${esc(im.critical_part_name)}', '${esc(im.critical_part_code)}', '3_IDLE_MACHINE', 'Idle Machine: ${esc(im.machine_name)}', null, 0, true)">${T("Request Engineer OK", "इंजीनियर से पूछें")}</button>
+        </div>`).join("") : `<div class="muted" style="margin:0;">${T("No idle machine with this part.", "इस पार्ट वाली कोई खाली मशीन नहीं।")}</div>`}
+    </article>`,
+    `<article class="req-card tier-card t4">
+      <div class="req-top"><strong>4. ${T("Nearby Open 24×7 Factory", "पास की खुली 24×7 फैक्ट्री")}</strong><span class="badge ${t4.length ? "buy" : "closed"}">${t4.length ? `${t4.length} ${T("Open Now", "अभी खुली")}` : T("None", "नहीं")}</span></div>
+      ${t4.length ? t4.map((f) => `
+        <div class="shelf-item">
+          <div><strong>${esc(f.supplier_name)}</strong> (${f.distance_km} km · ~${f.eta_minutes} min)<br/><small>${esc(f.part_name)} · Qty ${f.quantity}</small></div>
+          <a class="call-link" href="tel:${esc(f.phone)}">${T("Call", "कॉल")}</a>
+        </div>`).join("") : `<div class="muted" style="margin:0;">${T("No 24×7 peer factory listed this part.", "कोई 24×7 फैक्ट्री लिस्ट नहीं है।")}</div>`}
+    </article>`,
+  ].join("");
+}
+
+window.startNightSosPin = async (machine_qr, part_query, part_code, tier_used, source_label, box_item_id, unit_price_inr, immediateEscalate = false) => {
+  const { ok, data } = await apiFetch("/api/night-sos/request", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ machine_qr, part_query, part_code, tier_used, source_label, box_item_id, quantity: 1, unit_price_inr }),
+  });
+  if (!ok) return;
+  nsActiveEvent = { event_id: data.event_id, box_item_id, part_query, source_label };
+  $("nsPinBox").classList.remove("hidden");
+  $("nsPinInput").value = "";
+  $("nsEventMeta").textContent = `${part_query} · ${source_label}`;
+  $("nsEscalatedBox").classList.toggle("hidden", !immediateEscalate);
+  $("nsPinControls").classList.toggle("hidden", immediateEscalate);
+  if (immediateEscalate) {
+    await apiFetch("/api/night-sos/escalate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event_id: data.event_id }),
+    });
+  } else {
+    startNsCountdown(300);
+  }
+  $("nsPinBox").scrollIntoView({ behavior: "smooth", block: "nearest" });
+};
+
+function startNsCountdown(seconds) {
+  clearInterval(nsTimerHandle);
+  let rem = seconds;
+  const render = () => {
+    const m = String(Math.floor(rem / 60)).padStart(2, "0");
+    const s = String(rem % 60).padStart(2, "0");
+    $("nsTimerPill").textContent = `${m}:${s}`;
+  };
+  render();
+  nsTimerHandle = setInterval(() => {
+    rem -= 1;
+    render();
+    if (rem <= 0) {
+      clearInterval(nsTimerHandle);
+      if (nsActiveEvent) escalateNsNow();
+    }
+  }, 1000);
+}
+
+async function escalateNsNow() {
+  if (!nsActiveEvent) return;
+  clearInterval(nsTimerHandle);
+  $("nsTimerPill").textContent = "ESCALATED";
+  $("nsEscalatedBox").classList.remove("hidden");
+  await apiFetch("/api/night-sos/escalate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event_id: nsActiveEvent.event_id }),
+  });
+  showToast(T("5 mins up — escalating to Head Engineer!", "5 मिनट पूरे — हेड इंजीनियर को कॉल!"));
+}
+
+$("btnNsSimulateTimeout").addEventListener("click", escalateNsNow);
+
+$("btnNsUnlock").addEventListener("click", async () => {
+  if (!nsActiveEvent) return;
+  const pin = $("nsPinInput").value.trim();
+  if (!pin) { showToast(T("Enter Supervisor PIN", "सुपरवाइजर PIN डालें"), true); return; }
+
+  // Offline-capable PIN verification using cached SHA-256 hash
+  if (navigator.onLine === false) {
+    const enteredHash = await sha256Hex(pin);
+    if (enteredHash && enteredHash === nsPinHash) {
+      clearInterval(nsTimerHandle);
+      const q = JSON.parse(safeGet("sparesetu_ns_offline_queue") || "[]");
+      q.push({ event_id: nsActiveEvent.event_id, pin });
+      safeSet("sparesetu_ns_offline_queue", JSON.stringify(q));
+      $("nsPinBox").classList.add("hidden");
+      showToast(T("Box unlocked OFFLINE! Will sync when online.", "ऑफलाइन बॉक्स खुल गया! इंटरनेट आने पर सिंक होगा।"));
+    } else {
+      showToast(T("Wrong Supervisor PIN", "गलत सुपरवाइजर PIN"), true);
+    }
+    return;
+  }
+
+  const { ok } = await apiFetch("/api/night-sos/unlock", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event_id: nsActiveEvent.event_id, pin }),
+  });
+  if (ok) {
+    clearInterval(nsTimerHandle);
+    $("nsPinBox").classList.add("hidden");
+    showToast(T("Box unlocked! Logged for Monday morning report.", "बॉक्स खुल गया! सोमवार रिपोर्ट में दर्ज हुआ।"));
+    runNightSosCascade();
+  }
+});
+
+$("btnNsEngApprove").addEventListener("click", async () => {
+  if (!nsActiveEvent) return;
+  const { ok } = await apiFetch("/api/night-sos/engineer-approve", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event_id: nsActiveEvent.event_id }),
+  });
+  if (ok) {
+    clearInterval(nsTimerHandle);
+    $("nsPinBox").classList.add("hidden");
+    showToast(T("Head Engineer approved! Restart line now.", "हेड इंजीनियर की मंजूरी मिली! लाइन चालू करें।"));
+    runNightSosCascade();
+  }
+});
+
+let lastReorderText = "";
+async function loadNightSosReport() {
+  const { ok, data } = await apiFetch("/api/night-sos/report");
+  if (!ok) return;
+  $("nsBoxStatusList").innerHTML = (data.box_items || []).map((b) => `
+    <div class="shelf-item">
+      <div><strong>${esc(b.part_name)}</strong> (<code>${esc(b.part_code)}</code>)<br/><small>${esc(b.box_name)}</small></div>
+      <span class="badge ${b.quantity < b.min_threshold ? "closed" : "buy"}">${T("Stock:", "स्टॉक:")} ${b.quantity}/${b.min_threshold}</span>
+    </div>
+  `).join("");
+
+  const reorders = data.reorder_list || [];
+  lastReorderText = reorders.map((r) => `- ${r.part_name} (${r.part_code}) x${r.reorder_qty} [Est Rs ${r.est_cost_inr}]`).join("\n");
+  $("nsReorderList").innerHTML = !reorders.length
+    ? `<div class="empty-note">${T("Emergency box is full. Nothing to reorder!", "इमरजेंसी बॉक्स पूरा भरा है। अभी कुछ ऑर्डर नहीं करना।")}</div>`
+    : reorders.map((r) => `
+      <div class="shelf-item">
+        <div><strong>${esc(r.part_name)}</strong> (<code>${esc(r.part_code)}</code>)<br/><small>${esc(r.reason)}</small></div>
+        <div><strong>+${r.reorder_qty}</strong> · Est. ₹${r.est_cost_inr}</div>
+      </div>
+    `).join("");
+
+  const evs = data.events || [];
+  $("nsEventsList").innerHTML = !evs.length
+    ? `<div class="empty-note">${T("No Night SOS events yet.", "अभी कोई नाइट SOS इवेंट नहीं है।")}</div>`
+    : evs.map((e) => `
+      <div class="shelf-item">
+        <div><strong>${esc(e.machine_name)}</strong> · ${esc(e.part_query)}<br/><small>${esc(e.tier_used)} · ${esc(e.created_at)} IST</small></div>
+        <span class="badge ${["UNLOCKED", "ENGINEER_APPROVED", "REPLENISHED"].includes(e.status) ? "buy" : "borrow"}">${esc(e.status)}</span>
+      </div>
+    `).join("");
+}
+
+$("btnNsRefreshReport").addEventListener("click", loadNightSosReport);
+$("btnNsCopyReorder").addEventListener("click", async () => {
+  if (!lastReorderText) { showToast(T("Nothing to reorder right now.", "अभी कुछ ऑर्डर नहीं करना है।")); return; }
+  try {
+    await navigator.clipboard.writeText(`SpareSetu Monday Morning Reorder:\n${lastReorderText}`);
+    showToast(T("Reorder list copied for WhatsApp!", "री-ऑर्डर लिस्ट कॉपी हो गई!"));
+  } catch { showToast(T("Copy ready!", "लिस्ट तैयार!")); }
+});
+$("btnNsReplenish").addEventListener("click", async () => {
+  const { ok } = await apiFetch("/api/night-sos/replenish", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+  if (ok) {
+    showToast(T("Emergency box restocked & report cleared!", "इमरजेंसी बॉक्स भर दिया गया!"));
+    loadNightSosReport();
+  }
+});
+
+// Support QR deep link: ?machine=PACK-LINE-02
+const urlMachine = new URLSearchParams(window.location.search).get("machine");
+if (urlMachine) {
+  $("nsQrInput").value = urlMachine.trim().toUpperCase();
+  showScreen("night-sos");
+  updateOnlineBadge();
+  runNightSosCascade();
+}
 
 window.escalateSupervisor = async (request_id) => {
   await fetch("/api/requests/escalate", {

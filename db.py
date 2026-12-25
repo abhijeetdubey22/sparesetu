@@ -1,4 +1,6 @@
 """SQLite persistence and Nagpur MIDC/MIHAN seed data for SpareSetu."""
+import hashlib
+import hmac
 import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -11,10 +13,14 @@ from matcher import (
     estimate_eta_minutes,
     haversine_km,
     match_part_details,
+    normalize_text,
 )
 
 IST = timezone(timedelta(hours=5, minutes=30))
 CONFIRM_TIMEOUT_MINUTES = 60
+NIGHT_SOS_ESCALATION_MINUTES = 5
+NIGHT_SOS_PIN_HASH = hashlib.sha256(os.environ.get("NIGHT_SOS_PIN", "2407").encode("utf-8")).hexdigest()
+HEAD_ENGINEER_PHONE = "+91-98230-90001"
 
 ALLOWED_TRANSITIONS = {
     "Waiting Shop Confirmation": {"Packing Now", "Declined", "Cancelled"},
@@ -162,6 +168,48 @@ def init_db(db_path: Optional[str] = None, seed: bool = True) -> None:
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (request_id) REFERENCES requests(id)
             );
+
+            CREATE TABLE IF NOT EXISTS machines (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                qr_code TEXT NOT NULL UNIQUE,
+                machine_name TEXT NOT NULL,
+                zone TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'RUNNING', -- 'RUNNING' | 'IDLE' | 'MAINTENANCE'
+                critical_part_code TEXT NOT NULL,
+                critical_part_name TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS emergency_box_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                box_name TEXT NOT NULL,
+                zone TEXT NOT NULL,
+                part_name TEXT NOT NULL,
+                part_code TEXT NOT NULL,
+                aliases TEXT NOT NULL DEFAULT '',
+                quantity INTEGER NOT NULL DEFAULT 1,
+                min_threshold INTEGER NOT NULL DEFAULT 2,
+                unit_price_inr INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS night_sos_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                machine_qr TEXT NOT NULL,
+                machine_name TEXT NOT NULL,
+                part_code TEXT NOT NULL DEFAULT '',
+                part_query TEXT NOT NULL,
+                tier_used TEXT NOT NULL, -- '1_LOCKED_BOX' | '2_MATCHING_PART' | '3_IDLE_MACHINE' | '4_OPEN_FACTORY'
+                source_label TEXT NOT NULL,
+                box_item_id INTEGER,
+                quantity INTEGER NOT NULL DEFAULT 1,
+                unit_price_inr INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'PENDING_PIN',
+                supervisor_pin_verified INTEGER NOT NULL DEFAULT 0,
+                engineer_approved INTEGER NOT NULL DEFAULT 0,
+                escalate_at TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                resolved_at TEXT NOT NULL DEFAULT ''
+            );
             """
         )
         # Safe migrations for existing DB files
@@ -208,6 +256,8 @@ def init_db(db_path: Optional[str] = None, seed: bool = True) -> None:
                     ),
                 )
                 conn.commit()
+            if cur.execute("SELECT COUNT(*) FROM machines").fetchone()[0] == 0:
+                _seed_night_sos(conn)
     finally:
         conn.close()
 
@@ -968,3 +1018,371 @@ def get_monday_report(db_path: Optional[str] = None) -> Dict:
         for r in rows
     ]
     return {"entries": rows, "draft_pos": draft_pos}
+
+
+# ==================== NIGHT SOS (11 PM EMERGENCY WORKFLOW) ====================
+
+
+def _seed_night_sos(conn: sqlite3.Connection) -> None:
+    now = format_ist()
+    machines = [
+        ("PACK-LINE-02", "Packaging Line #2", "Hingna MIDC", "RUNNING", "6205-2Z", "SKF 6205-2Z Deep Groove Ball Bearing"),
+        ("CONV-BELT-07", "Carton Conveyor #7", "Hingna MIDC", "RUNNING", "B-52", "Fenner B-52 Industrial V-Belt"),
+        ("FILL-AUTO-03", "Rotary Filler #3 (Standby)", "Hingna MIDC", "IDLE", "6205-2Z", "SKF 6205-2Z Deep Groove Ball Bearing"),
+        ("COMP-AIR-01", "Atlas Air Compressor #1", "Hingna MIDC", "RUNNING", "MFH-5-1/4", "Festo 24V DC Solenoid Valve 5/2"),
+    ]
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO machines (qr_code, machine_name, zone, status, critical_part_code, critical_part_name)
+        VALUES (?,?,?,?,?,?)
+        """,
+        machines,
+    )
+    box_items = [
+        ("Main Gate Night SOS Box #1", "Hingna MIDC", "SKF 6205-2Z Deep Groove Ball Bearing", "6205-2Z", "6205 bearing, 25x52x15, 6205zz, skf 6205", 2, 2, 410, now),
+        ("Main Gate Night SOS Box #1", "Hingna MIDC", "Fenner B-52 Industrial V-Belt", "B-52", "b52 belt, 17x1320, v-belt b52", 1, 2, 340, now),
+    ]
+    conn.executemany(
+        """
+        INSERT INTO emergency_box_items (box_name, zone, part_name, part_code, aliases, quantity, min_threshold, unit_price_inr, updated_at)
+        VALUES (?,?,?,?,?,?,?,?,?)
+        """,
+        box_items,
+    )
+    conn.commit()
+
+
+def verify_night_sos_pin(pin: str) -> bool:
+    candidate = hashlib.sha256(str(pin or "").strip().encode("utf-8")).hexdigest()
+    return hmac.compare_digest(candidate, NIGHT_SOS_PIN_HASH)
+
+
+def night_sos_cascade(
+    machine_qr: str = "",
+    part_query: str = "",
+    zone: str = "Hingna MIDC",
+    db_path: Optional[str] = None,
+) -> Dict:
+    """Check the 4 Night SOS tiers in order:
+    1. Emergency Locked Box
+    2. Matching / Substitute Part (in box or nearby)
+    3. Idle Machine (requires Head Engineer approval)
+    4. Nearby Open 24x7 Factory
+    """
+    conn = get_conn(db_path)
+    try:
+        machine = None
+        qr_clean = (machine_qr or "").strip().upper()
+        if qr_clean:
+            row = conn.execute("SELECT * FROM machines WHERE UPPER(qr_code) = ?", (qr_clean,)).fetchone()
+            if row:
+                machine = dict(row)
+
+        effective_query = (part_query or "").strip()
+        if not effective_query and machine:
+            effective_query = machine["critical_part_code"] or machine["critical_part_name"]
+        effective_zone = (machine["zone"] if machine else None) or zone
+
+        box_rows = [dict(r) for r in conn.execute("SELECT * FROM emergency_box_items WHERE quantity > 0").fetchall()]
+        idle_rows = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM machines WHERE status = 'IDLE' AND UPPER(qr_code) != ?",
+                (qr_clean,),
+            ).fetchall()
+        ]
+        open_factory_rows = [
+            dict(r)
+            for r in conn.execute(
+                """
+                SELECT p.*, s.name AS supplier_name, s.supplier_type, s.zone AS supplier_zone,
+                       s.phone, s.lat, s.lon, s.night_open
+                FROM parts p
+                JOIN suppliers s ON p.supplier_id = s.id
+                WHERE p.quantity > 0 AND s.night_open = 1
+                """
+            ).fetchall()
+        ]
+    finally:
+        conn.close()
+
+    tier1_box: List[Dict] = []
+    tier2_match: List[Dict] = []
+    tier3_idle: List[Dict] = []
+    tier4_factory: List[Dict] = []
+
+    if effective_query:
+        for b in box_rows:
+            conf, is_sub = match_part_details(effective_query, {
+                "part_name": b["part_name"],
+                "part_code": b["part_code"],
+                "aliases": b.get("aliases", ""),
+                "category": "",
+            })
+            if conf >= 75 and not is_sub:
+                tier1_box.append({**b, "match_confidence": conf})
+            elif conf >= 58:
+                tier2_match.append({**b, "source_type": "Emergency Box Substitute", "match_confidence": conf})
+
+        # Also check nearby night-open or substitute parts for Tier 2
+        for p in open_factory_rows:
+            conf, is_sub = match_part_details(effective_query, p)
+            if conf >= 58 and is_sub:
+                tier2_match.append({
+                    **p,
+                    "source_type": f"Substitute at {p['supplier_name']}",
+                    "match_confidence": conf,
+                })
+
+        for m in idle_rows:
+            conf, _ = match_part_details(effective_query, {
+                "part_name": m["critical_part_name"],
+                "part_code": m["critical_part_code"],
+                "aliases": normalize_text(m["critical_part_name"]),
+                "category": "",
+            })
+            if conf >= 58:
+                tier3_idle.append({**m, "match_confidence": conf, "requires_engineer_approval": True})
+
+        r_lat, r_lon = ZONE_COORDS.get(effective_zone, ZONE_COORDS["Hingna MIDC"])
+        for p in open_factory_rows:
+            conf, _ = match_part_details(effective_query, p)
+            if conf >= 58:
+                dist = haversine_km(r_lat, r_lon, p["lat"], p["lon"])
+                tier4_factory.append({
+                    **p,
+                    "match_confidence": conf,
+                    "distance_km": dist,
+                    "eta_minutes": estimate_eta_minutes(dist),
+                })
+        tier4_factory.sort(key=lambda x: (-x["match_confidence"], x["eta_minutes"], x["distance_km"]))
+
+    return {
+        "machine": machine,
+        "query": effective_query,
+        "zone": effective_zone,
+        "head_engineer_phone": HEAD_ENGINEER_PHONE,
+        "pin_hash_sha256": NIGHT_SOS_PIN_HASH,
+        "tier1_locked_box": tier1_box,
+        "tier2_matching_part": tier2_match,
+        "tier3_idle_machine": tier3_idle,
+        "tier4_open_factory": tier4_factory,
+    }
+
+
+def create_night_sos_event(
+    machine_qr: str,
+    part_query: str,
+    tier_used: str,
+    source_label: str,
+    part_code: str = "",
+    box_item_id: Optional[int] = None,
+    quantity: int = 1,
+    unit_price_inr: int = 0,
+    db_path: Optional[str] = None,
+) -> Dict:
+    valid_tiers = ("1_LOCKED_BOX", "2_MATCHING_PART", "3_IDLE_MACHINE", "4_OPEN_FACTORY")
+    if tier_used not in valid_tiers:
+        raise ValueError("Invalid Night SOS tier")
+    qty = max(1, int(quantity))
+    conn = get_conn(db_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        now_dt = now_ist()
+        now = format_ist(now_dt)
+        escalate_at = format_ist(now_dt + timedelta(minutes=NIGHT_SOS_ESCALATION_MINUTES))
+        machine_name = machine_qr or "Floor Machine"
+        if machine_qr:
+            mrow = conn.execute(
+                "SELECT machine_name FROM machines WHERE UPPER(qr_code) = ?",
+                (machine_qr.strip().upper(),),
+            ).fetchone()
+            if mrow:
+                machine_name = mrow["machine_name"]
+
+        cur = conn.execute(
+            """
+            INSERT INTO night_sos_events (
+                machine_qr, machine_name, part_code, part_query, tier_used,
+                source_label, box_item_id, quantity, unit_price_inr,
+                status, escalate_at, created_at
+            )
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            (
+                machine_qr.strip().upper()[:40],
+                machine_name[:120],
+                part_code.strip().upper()[:40],
+                part_query.strip()[:160],
+                tier_used,
+                source_label.strip()[:140],
+                int(box_item_id) if box_item_id is not None else None,
+                qty,
+                max(0, int(unit_price_inr)),
+                "PENDING_PIN",
+                escalate_at,
+                now,
+            ),
+        )
+        ev_id = cur.lastrowid
+        conn.commit()
+        return {
+            "event_id": ev_id,
+            "status": "PENDING_PIN",
+            "escalate_at": escalate_at,
+            "head_engineer_phone": HEAD_ENGINEER_PHONE,
+        }
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def unlock_night_sos_box(event_id: int, pin: str, db_path: Optional[str] = None) -> Dict:
+    if not verify_night_sos_pin(pin):
+        raise PermissionError("Incorrect Supervisor PIN")
+
+    conn = get_conn(db_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        ev = conn.execute("SELECT * FROM night_sos_events WHERE id = ?", (event_id,)).fetchone()
+        if not ev:
+            raise LookupError("Night SOS event not found")
+        if ev["status"] in ("UNLOCKED", "ENGINEER_APPROVED", "REPLENISHED"):
+            conn.commit()
+            return {"ok": True, "status": ev["status"]}
+
+        if ev["box_item_id"]:
+            dec = conn.execute(
+                "UPDATE emergency_box_items SET quantity = quantity - ?, updated_at = ? WHERE id = ? AND quantity >= ?",
+                (ev["quantity"], format_ist(), ev["box_item_id"], ev["quantity"]),
+            ).rowcount
+            if dec != 1:
+                raise ConflictError("Emergency box item is out of stock")
+
+        now = format_ist()
+        conn.execute(
+            """
+            UPDATE night_sos_events
+            SET status = 'UNLOCKED', supervisor_pin_verified = 1, resolved_at = ?
+            WHERE id = ?
+            """,
+            (now, event_id),
+        )
+        conn.commit()
+        return {"ok": True, "status": "UNLOCKED", "resolved_at": now}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def escalate_night_sos_event(event_id: int, db_path: Optional[str] = None) -> Dict:
+    conn = get_conn(db_path)
+    try:
+        ev = conn.execute("SELECT status FROM night_sos_events WHERE id = ?", (event_id,)).fetchone()
+        if not ev:
+            raise LookupError("Night SOS event not found")
+        if ev["status"] == "PENDING_PIN":
+            conn.execute(
+                "UPDATE night_sos_events SET status = 'ESCALATED_HEAD_ENG' WHERE id = ?",
+                (event_id,),
+            )
+            conn.commit()
+        return {"ok": True, "status": "ESCALATED_HEAD_ENG", "head_engineer_phone": HEAD_ENGINEER_PHONE}
+    finally:
+        conn.close()
+
+
+def engineer_approve_night_sos(event_id: int, db_path: Optional[str] = None) -> Dict:
+    conn = get_conn(db_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        ev = conn.execute("SELECT * FROM night_sos_events WHERE id = ?", (event_id,)).fetchone()
+        if not ev:
+            raise LookupError("Night SOS event not found")
+        if ev["box_item_id"] and ev["status"] not in ("UNLOCKED", "ENGINEER_APPROVED", "REPLENISHED"):
+            conn.execute(
+                "UPDATE emergency_box_items SET quantity = MAX(0, quantity - ?), updated_at = ? WHERE id = ?",
+                (ev["quantity"], format_ist(), ev["box_item_id"]),
+            )
+        now = format_ist()
+        conn.execute(
+            """
+            UPDATE night_sos_events
+            SET status = 'ENGINEER_APPROVED', engineer_approved = 1, resolved_at = ?
+            WHERE id = ?
+            """,
+            (now, event_id),
+        )
+        conn.commit()
+        return {"ok": True, "status": "ENGINEER_APPROVED", "resolved_at": now}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def get_night_sos_report(db_path: Optional[str] = None) -> Dict:
+    conn = get_conn(db_path)
+    try:
+        machines = [dict(r) for r in conn.execute("SELECT * FROM machines ORDER BY id").fetchall()]
+        box_items = [dict(r) for r in conn.execute("SELECT * FROM emergency_box_items ORDER BY id").fetchall()]
+        events = [dict(r) for r in conn.execute("SELECT * FROM night_sos_events ORDER BY id DESC").fetchall()]
+    finally:
+        conn.close()
+
+    reorder_list = []
+    for b in box_items:
+        deficit = max(0, (b["min_threshold"] or 2) - (b["quantity"] or 0))
+        if deficit > 0:
+            reorder_list.append({
+                "source": b["box_name"],
+                "part_name": b["part_name"],
+                "part_code": b["part_code"],
+                "reorder_qty": deficit,
+                "est_cost_inr": deficit * (b["unit_price_inr"] or 0),
+                "reason": "Emergency Box below minimum threshold",
+            })
+    for ev in events:
+        if ev["tier_used"] == "3_IDLE_MACHINE" and ev["status"] == "ENGINEER_APPROVED":
+            reorder_list.append({
+                "source": ev["source_label"],
+                "part_name": ev["part_query"],
+                "part_code": ev["part_code"],
+                "reorder_qty": ev["quantity"] or 1,
+                "est_cost_inr": (ev["quantity"] or 1) * (ev["unit_price_inr"] or 0),
+                "reason": f"Borrowed from idle machine for {ev['machine_qr']}",
+            })
+
+    return {
+        "machines": machines,
+        "box_items": box_items,
+        "events": events,
+        "reorder_list": reorder_list,
+        "head_engineer_phone": HEAD_ENGINEER_PHONE,
+    }
+
+
+def replenish_night_sos_box(db_path: Optional[str] = None) -> Dict:
+    conn = get_conn(db_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        now = format_ist()
+        conn.execute(
+            "UPDATE emergency_box_items SET quantity = MAX(quantity, min_threshold), updated_at = ?",
+            (now,),
+        )
+        conn.execute(
+            "UPDATE night_sos_events SET status = 'REPLENISHED' WHERE status IN ('UNLOCKED', 'ENGINEER_APPROVED')",
+        )
+        conn.commit()
+        return {"ok": True, "replenished_at": now}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()

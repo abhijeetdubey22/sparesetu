@@ -67,6 +67,29 @@ body {
 .role-copy span { display: block; font-size: 14px; color: var(--muted); line-height: 1.45; }
 .arrow-go { font-weight: 800; font-size: 15px; color: var(--blue); }
 
+.night-sos-banner { margin-top: 14px; }
+.night-sos-card {
+  width: 100%; text-align: left; font-family: inherit; cursor: pointer;
+  background: linear-gradient(135deg, #0F172A, #1E3A5F); color: #fff;
+  border: 2px solid #F59E0B; border-radius: 16px; padding: 16px 18px;
+  display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14);
+}
+.ns-badge-pill { background: #F59E0B; color: #0F172A; font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 999px; }
+.ns-copy { flex: 1; min-width: 220px; }
+.ns-copy strong { display: block; font-size: 16.5px; font-weight: 800; margin-bottom: 2px; }
+.ns-copy span { display: block; font-size: 13px; color: #CBD5E1; }
+.ns-go { font-weight: 800; font-size: 14px; color: #FDE68A; white-space: nowrap; }
+
+.ns-qr-pills { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ns-qr-pills .qcat { padding: 8px; line-height: 1.25; }
+.ns-qr-pills small { font-weight: 600; opacity: 0.85; }
+.tier-card { border-left: 5px solid var(--border); }
+.tier-card.t1 { border-left-color: #16A34A; }
+.tier-card.t2 { border-left-color: #2563EB; }
+.tier-card.t3 { border-left-color: #D97706; }
+.tier-card.t4 { border-left-color: #0F172A; }
+
 .trust-strip { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 16px; }
 .trust-pill {
   background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px;
