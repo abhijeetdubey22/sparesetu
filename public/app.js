@@ -366,9 +366,11 @@ function applyLanguage() {
     if (d[el.dataset.i18n]) el.textContent = d[el.dataset.i18n];
   });
   $("btnNightShift").textContent = nightShift
-    ? T("Night Shift (24×7 · Manual)", "नाइट शिफ्ट (24×7 · मैनुअल)")
+    ? T("Sunday 11 PM (Twist S1)", "रविवार रात 11 बजे (S1)")
     : T("Day Shift (Manual Toggle)", "डे शिफ्ट (मैनुअल बदलें)");
   $("btnNightShift").classList.toggle("night", nightShift);
+  $("twistBanner")?.classList.toggle("hidden", !nightShift);
+  $("insidePlantBox")?.classList.toggle("hidden", !nightShift);
   if (pendingOrder) updateModalLabelsAndTotal();
 }
 
@@ -750,9 +752,11 @@ async function loadDashboard() {
   if (!nightShiftManual && typeof data.ist_hour === "number") {
     nightShift = data.ist_hour >= 20 || data.ist_hour < 8;
     $("btnNightShift").textContent = nightShift
-      ? T("Night Shift (24×7 · Auto IST)", "नाइट शिफ्ट (24×7 · ऑटो IST)")
+      ? T("Sunday 11 PM (Twist S1)", "रविवार रात 11 बजे (S1)")
       : T("Day Shift (Auto IST)", "डे शिफ्ट (ऑटो IST)");
     $("btnNightShift").classList.toggle("night", nightShift);
+    $("twistBanner")?.classList.toggle("hidden", !nightShift);
+    $("insidePlantBox")?.classList.toggle("hidden", !nightShift);
   }
 
   const sel = $("shopSelect");
