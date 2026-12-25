@@ -80,6 +80,8 @@ const I18N = {
     factoryNameLbl: "Your Factory Name",
     yourArea: "Where is your factory?",
     downtimeRateLbl: "Line Loss / Hour",
+    twistTitle: "TWIST S1: Sunday 11 PM · Dealers Closed & Stores In-Charge Asleep",
+    twistSub: "Showing 24×7 Peer Factories with Emergency Gate Lockbox PIN & Night-Shift Supervisor Escalation.",
     catBearing: "Bearing",
     catBelt: "V-Belt",
     catSensor: "Sensor",
@@ -173,6 +175,8 @@ const I18N = {
     factoryNameLbl: "आपकी फैक्ट्री का नाम",
     yourArea: "आपकी फैक्ट्री कहाँ है?",
     downtimeRateLbl: "लाइन रुकने का नुकसान",
+    twistTitle: "ट्विस्ट S1: रविवार रात 11 बजे · दुकानें बंद और स्टोर इंचार्ज सो रहे हैं",
+    twistSub: "24×7 खुली फैक्ट्रियों से इमरजेंसी लॉकबॉक्स PIN और नाइट शिफ्ट सुपरवाइजर से तुरंत पार्ट लें।",
     catBearing: "बियरिंग",
     catBelt: "वी-बेल्ट",
     catSensor: "सेंसर",
@@ -773,6 +777,7 @@ async function loadDashboard() {
           <div>
             <strong>${esc(r.part_query)}</strong>
             <div class="part-meta">${esc(r.supplier_name || T("Nearby Shops", "पास की दुकानें"))} · ${esc(r.delivery_option)} (~${r.eta_minutes} min) · <strong>${priceLabel}</strong> · ${r.has_counter_photo ? T("Counter Photo Attached ✓", "काउंटर फोटो मिली ✓") : T("Waiting Shop Photo", "दुकान फोटो की प्रतीक्षा")}</div>
+            ${r.lockbox_pin ? `<div class="part-meta"><span class="badge borrow">${T("Emergency Lockbox PIN:", "लॉकबॉक्स PIN:")} #${esc(r.lockbox_pin)}</span> (${T("Guard / Night Supervisor Release", "नाइट गार्ड / सुपरवाइजर द्वारा")})</div>` : ""}
             ${r.return_due ? `<div class="part-meta"><strong>${T("Return Due:", "वापसी तिथि:")}</strong> ${esc(r.return_due)}</div>` : ""}
             ${r.expires_at && s === "Waiting Shop Confirmation" ? `<div class="part-meta">${T("Auto-cancels at", "ऑटो-रद्द समय:")} ${esc(r.expires_at)} IST</div>` : ""}
           </div>
@@ -920,6 +925,7 @@ window.openGatePassById = (id) => {
     <strong>${T("Seller:", "दुकान:")}</strong> ${esc(r.supplier_name || "MIDC Partner")}<br/>
     <strong>${T("Delivery:", "डिलीवरी:")}</strong> ${esc(r.delivery_option)} (~${r.eta_minutes} min)<br/>
     <strong>${T("Total:", "कुल:")}</strong> ₹${partTotal} + ₹${fee} = <strong>₹${partTotal + fee}</strong><br/>
+    ${r.lockbox_pin ? `<strong>${T("Lockbox PIN:", "लॉकबॉक्स PIN:")}</strong> #${esc(r.lockbox_pin)}<br/>` : ""}
     ${r.return_due ? `<strong>${T("48-Hr Return Due:", "वापसी अंतिम समय:")}</strong> ${esc(r.return_due)}<br/>` : ""}
     <strong>${T("Time:", "समय:")}</strong> ${esc(r.created_at)} IST
   `;
@@ -1029,3 +1035,13 @@ setInterval(() => {
 
 applyLanguage();
 loadDashboard();
+
+window.escalateSupervisor = async (request_id) => {
+  await fetch("/api/requests/escalate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ request_id }),
+  });
+  showToast(T("Escalated to 24×7 Night Shift Supervisor + Guard Lockbox!", "नाइट शिफ्ट सुपरवाइजर को अलर्ट भेजा गया!"));
+  loadDashboard();
+};

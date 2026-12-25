@@ -138,6 +138,8 @@ def init_db(db_path: Optional[str] = None, seed: bool = True) -> None:
                 return_due TEXT NOT NULL DEFAULT '',
                 expires_at TEXT NOT NULL DEFAULT '',
                 gate_pass_code TEXT NOT NULL DEFAULT '',
+            lockbox_pin TEXT NOT NULL DEFAULT '',
+            escalated_supervisor INTEGER NOT NULL DEFAULT 0,
                 urgency TEXT NOT NULL DEFAULT 'LINE_DOWN',
                 downtime_cost_hr INTEGER NOT NULL DEFAULT 12000,
                 eta_minutes INTEGER NOT NULL DEFAULT 20,
@@ -178,6 +180,8 @@ def init_db(db_path: Optional[str] = None, seed: bool = True) -> None:
         _ensure_column(conn, "requests", "return_due", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "requests", "expires_at", "TEXT NOT NULL DEFAULT ''")
         _ensure_column(conn, "requests", "gate_pass_code", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "requests", "lockbox_pin", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(conn, "requests", "escalated_supervisor", "INTEGER NOT NULL DEFAULT 0")
         conn.commit()
 
         if seed:
@@ -924,3 +928,13 @@ def get_supplier_parts(supplier_id: int, db_path: Optional[str] = None) -> List[
         return [dict(r) for r in rows]
     finally:
         conn.close()
+
+
+def escalate_to_supervisor(req_id: int, db_path: Optional[str] = None) -> None:
+    conn = get_conn(db_path)
+    conn.execute(
+        "UPDATE requests SET escalated_supervisor = 1, status = 'Night Supervisor Notified' WHERE id = ?",
+        (req_id,),
+    )
+    conn.commit()
+    conn.close()

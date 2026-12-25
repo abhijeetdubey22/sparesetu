@@ -288,6 +288,12 @@ class handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "request_id": req_id})
                 return
 
+            if path == "/api/requests/escalate":
+                req_id = int(body.get("request_id"))
+                db.escalate_to_supervisor(req_id)
+                self._send_json({"ok": True})
+                return
+
             if path == "/api/requests/status":
                 req_id = int(body.get("request_id"))
                 next_status = str(body.get("status", "")).strip()
