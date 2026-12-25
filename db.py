@@ -938,3 +938,33 @@ def escalate_to_supervisor(req_id: int, db_path: Optional[str] = None) -> None:
     )
     conn.commit()
     conn.close()
+
+
+def get_monday_report(db_path: Optional[str] = None) -> Dict:
+    conn = get_conn(db_path)
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT r.*, s.name AS supplier_name
+            FROM requests r
+            LEFT JOIN suppliers s ON r.supplier_id = s.id
+            WHERE r.lockbox_pin != '' OR r.escalated_supervisor = 1 OR r.mode = 'Borrow & Replace'
+            ORDER BY r.id DESC
+            """
+        ).fetchall()
+    ]
+    conn.close()
+    draft_pos = [
+        {
+            "po_number": f"PO-MON-{2000 + r['id']}",
+            "part_query": r["part_query"],
+            "quantity": r.get("quantity", 1) or 1,
+            "source": r.get("supplier_name") or "Internal Emergency Cabinet",
+            "lockbox_pin": r.get("lockbox_pin") or "—",
+            "escalated": bool(r.get("escalated_supervisor")),
+            "est_cost_inr": (r.get("unit_price_inr") or 420) * (r.get("quantity", 1) or 1),
+        }
+        for r in rows
+    ]
+    return {"entries": rows, "draft_pos": draft_pos}

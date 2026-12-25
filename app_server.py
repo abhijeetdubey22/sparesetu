@@ -174,6 +174,10 @@ class handler(BaseHTTPRequestHandler):
                 })
                 return
 
+            if path == "/api/monday-report":
+                self._send_json(db.get_monday_report())
+                return
+
             if path == "/api/dashboard":
                 client_id = (qs.get("client_id", [""])[0] or "").strip()[:64]
                 self._send_json(db.get_dashboard_state(client_id=client_id))

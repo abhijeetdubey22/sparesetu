@@ -1045,3 +1045,54 @@ window.escalateSupervisor = async (request_id) => {
   showToast(T("Escalated to 24×7 Night Shift Supervisor + Guard Lockbox!", "नाइट शिफ्ट सुपरवाइजर को अलर्ट भेजा गया!"));
   loadDashboard();
 };
+
+$("chkEngApprove")?.addEventListener("change", (e) => {
+  if ($("btnIdleTake")) $("btnIdleTake").disabled = !e.target.checked;
+});
+
+window.claimInternal = async (tierLabel) => {
+  const q = $("searchQuery").value.trim() || "SKF 6205-2Z Bearing";
+  const zone = $("zoneSelect").value;
+  const fname = $("factoryNameInput").value.trim() || `Plant (${zone})`;
+  const res = await fetch("/api/requests", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      requester_factory: `${fname} (${zone})`,
+      requester_zone: zone,
+      part_query: `${q} — ${tierLabel}`,
+      part_id: null,
+      supplier_id: null,
+      mode: "Internal Plant Recovery",
+      delivery_option: tierLabel,
+      delivery_fee_inr: 0,
+      eta_minutes: 5,
+      unit_price_inr: 0,
+      downtime_cost_hr: Number($("downtimeRate").value) || 12000,
+      sunday_night: true,
+    }),
+  });
+  if (res.ok) {
+    showToast(`Logged ${tierLabel}! Logged for Monday 9 AM Store Report.`);
+    setFactoryStep(3);
+  }
+};
+
+$("btnMondayReport")?.addEventListener("click", async () => {
+  const res = await fetch("/api/monday-report");
+  const data = await res.json();
+  const pos = data.draft_pos || [];
+  $("mondayBody").innerHTML = !pos.length
+    ? "<p class=\"muted\">No Sunday night / emergency withdrawals yet.</p>"
+    : pos.map((p) => `
+      <div class="shelf-item" style="margin-bottom:8px;">
+        <div>
+          <strong>${esc(p.po_number)}</strong> · ${esc(p.part_query)} (×${p.quantity})<br/>
+          <small>Source: ${esc(p.source)} · PIN: #${esc(p.lockbox_pin)} ${p.escalated ? "· Maint. Head Escalated" : ""}</small>
+        </div>
+        <strong>Est. ₹${p.est_cost_inr}</strong>
+      </div>
+    `).join("");
+  $("mondayModal").classList.remove("hidden");
+});
+$("btnCloseMonday")?.addEventListener("click", () => $("mondayModal").classList.add("hidden"));

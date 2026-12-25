@@ -17,7 +17,7 @@
         <div class="logo-badge">SS</div>
         <div class="brand-text">
           <h1>SpareSetu</h1>
-          <span class="subtitle" data-i18n="tagline">Simple Spare Parts · Nagpur MIDC</span>
+          <span class="subtitle" data-i18n="tagline">The store is closed, but the spare is not locked away.</span>
         </div>
       </button>
       <div class="header-controls">
@@ -193,6 +193,29 @@
         </div>
 
         <div id="twistBanner" class="broadcast-bar hidden" style="margin-top:0;margin-bottom:12px;background:#FEF2F2;border-color:#FECACA;"><div><strong style="color:#991B1B;" data-i18n="twistTitle">TWIST S1: Sunday 11 PM · Dealers Closed &amp; Stores In-Charge Asleep</strong><span style="color:#7F1D1D;" data-i18n="twistSub">Showing 24×7 Peer Factories with Emergency Gate Lockbox PIN &amp; Night-Shift Supervisor Escalation.</span></div></div>
+                <div id="insidePlantBox" class="card-box hidden" style="margin-bottom:12px;border-left:4px solid #16A34A;">
+          <h3 style="margin:0 0 6px;font-size:15.5px;">Inside-Plant First Check (Before Calling Partner Factories)</h3>
+          <div class="shelf-list">
+            <div class="shelf-item">
+              <div><strong>1. Emergency Cabinet (Your Plant)</strong><br/><small>Offline Supervisor PIN: <code>#4829</code> · 5-Min Maint. Head Escalation</small></div>
+              <button class="btn green sm" type="button" onclick="claimInternal('Emergency Cabinet (Offline PIN #4829)')">Use Cabinet</button>
+            </div>
+            <div class="shelf-item">
+              <div><strong>2. Approved Same-Size Substitute</strong><br/><small>Secondary shelf cross-matched by dimension</small></div>
+              <button class="btn primary sm" type="button" onclick="claimInternal('Approved Plant Substitute')">Use Substitute</button>
+            </div>
+            <div class="shelf-item">
+              <div>
+                <strong>3. Idle Machine Recovery</strong><br/>
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;margin:4px 0 0;">
+                  <input id="chkEngApprove" type="checkbox" style="width:16px;height:16px;min-height:auto;" />
+                  Maintenance Engineer Approved (Safety Guardrail)
+                </label>
+              </div>
+              <button id="btnIdleTake" class="btn warn sm" type="button" disabled onclick="claimInternal('Idle Machine (Engineer Approved)')">Take Spare</button>
+            </div>
+          </div>
+        </div>
         <div class="route-visual" aria-label="Nagpur Industrial Route">
           <div class="rv-node you">
             <span class="rv-dot"></span>
@@ -222,7 +245,7 @@
       <div id="f-step-3" class="step-pane">
         <div class="section-head">
           <h2 data-i18n="myOrdersTitle">My Orders &amp; Gate Pass</h2>
-          <button id="btnNewSearch" class="btn primary sm" type="button" data-i18n="newPartBtn">+ Need Another Part</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;"><button id="btnMondayReport" class="btn warn sm" type="button">Monday 9 AM Report &amp; Draft PO</button><button id="btnNewSearch" class="btn primary sm" type="button" data-i18n="newPartBtn">+ Need Another Part</button></div>
         </div>
         <p class="muted" id="myOrdersScopeNote" data-i18n="myOrdersScopeNote">Showing orders placed from this device only. Updates automatically.</p>
         <div id="factoryOrdersList" class="requests-list"></div>
@@ -458,6 +481,18 @@ Fenner B-52 vb 6 pcs 345/-</textarea>
     </div>
   </div>
 
+    <div id="mondayModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card" style="max-width:540px;">
+      <div class="pass-head">
+        <strong>MONDAY 9 AM STORE ACCOUNTABILITY &amp; DRAFT PO</strong>
+        <span class="badge buy">AUTO-GENERATED</span>
+      </div>
+      <div id="mondayBody" class="pass-body" style="max-height:360px;overflow-y:auto;"></div>
+      <div class="btn-row">
+        <button id="btnCloseMonday" class="btn primary full" type="button">Close</button>
+      </div>
+    </div>
+  </div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="/app.js"></script>
 </body>
